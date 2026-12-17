@@ -3,6 +3,16 @@
 Leptron uses semantic versioning. Builds before the first release are
 `0.1.0-dev.N`.
 
+## 0.1.0-dev.14 (unreleased)
+
+- Steam artwork: `steam add` gives shortcuts an icon, logo, covers and a hero
+  image rendered from the app's icon (PNG, WebP, adaptive and vector icons)
+  and TV banner, with no text. `--no-artwork`, `--artwork KIND=FILE` and
+  `steam artwork APP [--refresh]`. Leptron replaces or removes only the
+  artwork files it made itself.
+- The APK reader renders artwork (`--artwork FOLDER`), using the pinned
+  `png`, `image-webp` and `tiny-skia` crates.
+
 ## 0.1.0-dev.13 (unreleased)
 
 - `steam update` points an app's shortcuts at its Lepton Runtime, keeping

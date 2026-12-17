@@ -802,6 +802,8 @@ def cmd_steam(args):
             result = application.steam_remove(args)
         elif args.steam_command == "update":
             result = application.steam_update(args)
+        elif args.steam_command == "artwork":
+            result = application.steam_artwork(args)
         else:
             result = application.steam_list(args)
     except application.RuntimeFailure as exc:
@@ -822,6 +824,27 @@ def runtime_text(row):
     return "none"
 
 
+ARTWORK_KINDS = ("portrait", "horizontal", "hero", "logo", "icon")
+
+
+def artwork_lines(art):
+    """Lines about a shortcut's artwork: what was added or kept."""
+    if not art:
+        return []
+    lines = []
+    written = [kind for kind in ARTWORK_KINDS if kind in (art.get("written") or [])]
+    if written:
+        line = "Added artwork: {}.".format(", ".join(written))
+        if art.get("icon_type") == "generic":
+            line += " The app has no icon Leptron can show, so the artwork uses a plain one."
+        lines.append(line)
+    for path in art.get("kept") or []:
+        lines.append("Kept artwork that Leptron did not make: {}".format(path))
+    if art.get("error"):
+        lines.append(art["error"])
+    return lines
+
+
 def steam_text(args, result):
     command = args.steam_command
     if command == "add":
@@ -840,14 +863,45 @@ def steam_text(args, result):
         else:
             lines.append("It keeps its data in Steam (it is not in the Android Library). Keep {} where it is: the "
                          "shortcut points to it.".format(result["target"]))
+        lines += artwork_lines(result.get("artwork"))
         lines.append("Start Steam; it is under Non-Steam games.")
         return "\n".join(lines)
     if command == "remove":
         if result["state"] == "unchanged":
             return "{} has no Steam shortcut.".format(result["package"])
         verb = "Would remove" if result["state"] == "planned" else "Removed"
-        return "\n".join(["{} \"{}\" (Steam account ID {})".format(verb, row["name"], row["user"])
-                          for row in result["removed"]] + ["Its data is kept."])
+        lines = ["{} \"{}\" (Steam account ID {})".format(verb, row["name"], row["user"])
+                 for row in result["removed"]] + ["Its data is kept."]
+        art = result.get("artwork") or {}
+        if art.get("removed"):
+            lines.append("Removed the artwork Leptron added ({} files).".format(len(art["removed"])))
+        for path in art.get("kept") or []:
+            lines.append("Kept artwork that Leptron did not make: {}".format(path))
+        if art.get("error"):
+            lines.append(art["error"])
+        return "\n".join(lines)
+    if command == "artwork":
+        if not result["shortcuts"]:
+            return result.get("message") or "Nothing to do."
+        lines = []
+        for row in result["shortcuts"]:
+            writes = [kind for kind in ARTWORK_KINDS if kind in row["writes"]]
+            if writes:
+                verb = "Would add" if result["state"] == "planned" else "Added"
+                lines.append("{} artwork for \"{}\" (Steam account ID {}): {}.".format(
+                    verb, row["name"], row["user"], ", ".join(writes)))
+            else:
+                lines.append("The artwork of \"{}\" (Steam account ID {}) is up to date.".format(
+                    row["name"], row["user"]))
+            for path in row["kept"]:
+                lines.append("  Kept artwork that Leptron did not make: {}".format(path))
+        if result.get("artwork_error"):
+            lines.append(result["artwork_error"])
+        if result["state"] == "planned":
+            lines.append("Nothing was changed (--dry-run).")
+        elif result["state"] == "changed":
+            lines.append("Start Steam to see it.")
+        return "\n".join(lines)
     if command == "update":
         if not result["shortcuts"]:
             return result.get("message") or "Its Steam shortcuts already use Lepton Runtime {}.".format(
@@ -1483,7 +1537,18 @@ def build_parser():
     adding.add_argument("--name", help="the name shown in Steam (default: the app's name)")
     adding.add_argument("--runtime", metavar="R", help="the Lepton Runtime (default: the app's own)")
     adding.add_argument("--steam-account", metavar="ACCOUNT", help="Steam account ID or name, when there are several")
+    adding.add_argument("--no-artwork", action="store_true", help="do not add generated artwork")
+    adding.add_argument("--artwork", metavar="KIND=FILE", action="append",
+                        help="use your own image: portrait, horizontal, hero, logo or icon (repeatable)")
     adding.add_argument("--dry-run", action="store_true", help="check everything; change nothing")
+    art = steam_commands.add_parser(
+        "artwork", help="add or renew an app's Steam artwork, e.g. after an update (Steam must be closed)")
+    art.add_argument("app", metavar="APP|FILE", nargs="?")
+    art.add_argument("--google-play", action="store_true", help="the Google Play shortcut")
+    art.add_argument("--refresh", action="store_true", help="render the generated artwork again")
+    art.add_argument("--artwork", metavar="KIND=FILE", action="append",
+                     help="use your own image: portrait, horizontal, hero, logo or icon (repeatable)")
+    art.add_argument("--dry-run", action="store_true", help="show what would change")
     updating_steam = steam_commands.add_parser(
         "update", help="point an app's Steam shortcuts at its Lepton Runtime (Steam must be closed)")
     updating_steam.add_argument("app", metavar="APP|FILE", nargs="?")
@@ -1498,7 +1563,7 @@ def build_parser():
     listing_steam.add_argument("app", metavar="APP|FILE", nargs="?")
     listing_steam.add_argument("--google-play", action="store_true", help="only the Google Play shortcut")
     for name, sub in (("add", adding), ("update", updating_steam), ("remove", removing_steam),
-                      ("list", listing_steam)):
+                      ("list", listing_steam), ("artwork", art)):
         add_json(sub)
         sub.set_defaults(handler=cmd_steam)
         parsers[("steam", name)] = sub

@@ -773,11 +773,46 @@ def external_file(text):
     return Path(os.path.abspath(str(path)))
 
 
+def artwork_choices(args):
+    from leptron import artwork
+    try:
+        return artwork.choices(getattr(args, "artwork", None))
+    except artwork.ArtworkError as exc:
+        raise transactions.Refusal("invalid-artwork", str(exc)) from None
+
+
+def artwork_source(kind, target):
+    """The APK file generated artwork is rendered from, if any."""
+    if kind in ("library", "external") and str(target).lower().endswith((".apk", ".apkm")):
+        return Path(target)
+    return None
+
+
+def rendered_artwork(source, refresh=False):
+    """(folder, report, error) of the generated artwork for SOURCE."""
+    from leptron import artwork
+    if source is None:
+        return None, {}, None
+    try:
+        folder, report = artwork.render(source, refresh=refresh)
+        return folder, report, None
+    except (artwork.ArtworkError, OSError, ValueError) as exc:
+        return None, {}, str(exc)
+
+
+def artwork_summary(planned, written, report, error):
+    return {"written": written, "kept": [str(path) for _, path in planned["kept"]] if planned else [],
+            "unchanged": planned["unchanged"] if planned else [], "icon_type": report.get("icon_type"),
+            "icon_source": report.get("icon"), "error": error}
+
+
 def steam_add(args):
+    from leptron import artwork
     from leptron import steam_shortcuts as shortcuts
     root = steam_folder()
     extra = []
     chosen = package = None
+    images = artwork_choices(args)
     if args.google_play:
         if args.app:
             raise transactions.Refusal("invalid-options", "Give either APP or --google-play.")
@@ -818,19 +853,32 @@ def steam_add(args):
         if kind == "google-play":
             launch = shortcuts.plan_launch_file()
             extra = [launch] if launch else []
-        changes, details = shortcuts.plan_add(root, user, target, name, desc["tool_id"])
+        source = None if args.no_artwork else artwork_source(kind, target)
+        folder, report, error = (None, {}, None) if args.dry_run else rendered_artwork(source)
+        planned = None
+        if folder is not None or images:
+            planned = artwork.plan(user, shortcuts.appid(target, name), folder, images)
+        changes, details = shortcuts.plan_add(root, user, target, name, desc["tool_id"],
+                                              icon=planned["icon"] if planned else "")
         result = {"kind": kind, "package": package, "name": name, "account": shortcuts.account_text(user, account),
                   "appid": details["appid"], "runtime": desc["tool_id"],
                   "runtime_version": str(desc.get("version") or "").lstrip("v"),
                   "reused_compatdata": details["reused_compatdata"], "target": str(target)}
         if args.dry_run:
-            return dict(result, state="planned")
+            return dict(result, state="planned", artwork={"planned": bool(source or images),
+                                                          "chosen": sorted(images)})
         if chosen is not None:
             transactions.ensure_selected(chosen)
         shortcuts.write(extra + changes)
     except (shortcuts.SteamError, ValueError, UnicodeError) as exc:
         raise steam_refusal(exc) from None
-    return dict(result, state="added")
+    written = []
+    if planned is not None:
+        try:
+            written = artwork.apply(user, details["appid"], planned)
+        except (artwork.ArtworkError, OSError) as exc:
+            error = "The shortcut was added, but its artwork was not: {}".format(exc)
+    return dict(result, state="added", artwork=artwork_summary(planned, written, report, error))
 
 
 def shortcut_rows(args, everything=True):
@@ -905,7 +953,71 @@ def steam_remove(args):
         shortcuts.write(changes)
     except (shortcuts.SteamError, ValueError, UnicodeError) as exc:
         raise steam_refusal(exc) from None
-    return {"package": package, "state": "removed", "removed": removed}
+    from leptron import artwork
+    gone, kept, error = [], [], None
+    for item in removed:
+        try:
+            more_gone, more_kept = artwork.forget(Path(root) / "userdata" / item["user"], item["appid"])
+        except (artwork.ArtworkError, OSError) as exc:
+            error = "The shortcuts were removed, but not all of Leptron's artwork: {}".format(exc)
+            continue
+        gone += [str(path) for path in more_gone]
+        kept += [str(path) for path in more_kept]
+    return {"package": package, "state": "removed", "removed": removed,
+            "artwork": {"removed": gone, "kept": kept, "error": error}}
+
+
+def steam_artwork(args):
+    """Add or renew the artwork of an app's shortcuts: generated artwork
+    from its APK and the person's own images. Only Leptron's own files are
+    replaced (decision G5)."""
+    from leptron import artwork
+    from leptron import steam_shortcuts as shortcuts
+    if not args.app and not args.google_play:
+        raise transactions.Refusal("invalid-options", "Name the app, or use --google-play.")
+    images = artwork_choices(args)
+    root, rows, _ = shortcut_rows(args)
+    rows, package = matching_rows(rows, args)
+    if not rows:
+        return {"package": package, "state": "unchanged", "shortcuts": [],
+                "message": "{} has no Steam shortcuts.".format(package)}
+    source = artwork_source(rows[0]["kind"], rows[0]["target"])
+    if rows[0]["kind"] == "library":
+        source = artwork_source("library", app_config(package)[3])
+    if source is None and not images:
+        raise transactions.Refusal("no-artwork", "Leptron has no artwork for this shortcut. Give your own images "
+                                   "with --artwork KIND=FILE.")
+    folder, report, error = rendered_artwork(source, refresh=args.refresh)
+    if folder is None and not images:
+        raise transactions.Refusal("artwork-failed", error or "The artwork could not be rendered.")
+    try:
+        plans, icon_changes = [], []
+        for row in rows:
+            user = Path(root) / "userdata" / row["user"]
+            planned = artwork.plan(user, row["appid"], folder, images)
+            plans.append((row, user, planned))
+            if planned["icon"] is not None:
+                change = shortcuts.plan_icon(user, row["appid"], planned["icon"])
+                if change:
+                    icon_changes.append(change)
+        busy = any(planned["writes"] or planned["removes"] for _, _, planned in plans) or icon_changes
+        summary = [{"appid": row["appid"], "user": row["user"], "account": row["account"], "name": row["name"],
+                    "writes": [kind for _, _, kind, _ in planned["writes"]],
+                    "kept": [str(path) for _, path in planned["kept"]]} for row, _, planned in plans]
+        if not busy:
+            return {"package": package, "state": "unchanged", "shortcuts": summary, "artwork_error": error}
+        if args.dry_run:
+            return {"package": package, "state": "planned", "shortcuts": summary, "artwork_error": error}
+        steam_closed(args)
+        if icon_changes:
+            shortcuts.write(icon_changes)
+        for row, user, planned in plans:
+            artwork.apply(user, row["appid"], planned)
+    except (shortcuts.SteamError, ValueError, UnicodeError, OSError) as exc:
+        raise steam_refusal(exc) from None
+    return {"package": package, "state": "changed", "shortcuts": summary, "artwork_error": error,
+            "icon_type": report.get("icon_type")}
+
 
 
 def steam_update(args):

@@ -109,8 +109,22 @@ candidates; one that fits none is refused (`unknown-runtime`).
     they used was removed. Only Steam's compatibility tool setting changes:
     the AppID, name, artwork and data stay. `runtime use R --app APP` offers
     to do the same.
+  - **Artwork.** `steam add` also gives the shortcut artwork made from the
+    app's icon: the icon, a logo, portrait and horizontal covers (the icon on
+    a background in the icon's own colours, no text; a TV banner when the app
+    has one) and a hero image. `--no-artwork` skips it, and
+    `--artwork KIND=FILE` (portrait, horizontal, hero, logo or icon; PNG,
+    JPEG or ICO as Steam takes them) uses your own image. Artwork comes from
+    `.apk` and `.apkm` files; an app without an icon Leptron can read gets a
+    plain one.
+  - `steam artwork APP|FILE|--google-play [--artwork KIND=FILE] [--refresh]`
+    adds or renews the artwork of existing shortcuts, for example after an
+    app update. Leptron only replaces or removes artwork files it made
+    itself: anything else in Steam's artwork folder for the shortcut, such
+    as artwork you chose in Steam, is kept and listed. Your own `--artwork`
+    images stay until you give another.
   - `steam remove APP|FILE|--google-play` removes the shortcuts from every
-    account and keeps the data.
+    account, and the artwork Leptron made for them, and keeps the data.
   - `steam list [APP]` lists every shortcut that uses a Lepton Runtime and
     says which ones will not start because their Runtime is not installed.
   - `uninstall` does not change Steam; it says which shortcuts remain to

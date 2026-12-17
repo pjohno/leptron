@@ -28,7 +28,7 @@ class Completion(HomeTestCase):
             self.assertIn(name, commands)
         self.assertNotIn("__complete", commands)
         self.assertEqual(self.complete("ru"), ["run", "runtime"])
-        self.assertEqual(self.complete("steam", ""), ["add", "list", "remove", "update"])
+        self.assertEqual(self.complete("steam", ""), ["add", "artwork", "list", "remove", "update"])
         self.assertIn("--delete-data", self.complete("uninstall", "--d"))
         self.assertEqual(self.complete("completion", "z"), ["zsh"])
         # help completes command names, never options.

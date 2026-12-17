@@ -70,3 +70,63 @@ def inventory(root):
                     data = handle.read()
                 found[rel] = ("f", st.st_mode & 0o7777, len(data), hashlib.sha256(data).hexdigest())
     return found
+
+
+_HELPER = []
+
+
+def built_helper():
+    """The APK reader as the distribution builds it (built once per run)."""
+    if not _HELPER:
+        import atexit
+        import tarfile
+        out = Path(tempfile.mkdtemp(prefix="helper-"))
+        atexit.register(shutil.rmtree, str(out), True)
+        subprocess.run([sys.executable, "-I", "-B", str(ROOT / "scripts/build-dist.py"), "--out", str(out)],
+                       check=True, stdout=subprocess.DEVNULL)
+        archive = next(out.glob("leptron-*.tar.gz"))
+        with tarfile.open(str(archive)) as bundle:
+            member = next(m for m in bundle.getmembers() if m.name.endswith("lib/leptron/apk-info-extractor"))
+            data = bundle.extractfile(member).read()
+        helper = out / "apk-info-extractor"
+        helper.write_bytes(data)
+        helper.chmod(0o755)
+        _HELPER.append(helper)
+    return _HELPER[0]
+
+
+def png_pixels(path):
+    """(width, height, rows of (r, g, b, a)) of an 8-bit RGBA PNG."""
+    import struct
+    import zlib
+    data = Path(path).read_bytes()
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    pos, chunks = 8, {}
+    while pos < len(data):
+        length, kind = struct.unpack(">I4s", data[pos:pos + 8])
+        chunks.setdefault(kind, []).append(data[pos + 8:pos + 8 + length])
+        pos += 12 + length
+    width, height, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", chunks[b"IHDR"][0])
+    assert (depth, colour, interlace) == (8, 6, 0), "tests read 8-bit RGBA PNGs only"
+    raw = zlib.decompress(b"".join(chunks[b"IDAT"]))
+    stride, rows, previous = width * 4, [], bytearray(width * 4)
+    for y in range(height):
+        kind = raw[y * (stride + 1)]
+        line = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for x in range(stride):
+            a = line[x - 4] if x >= 4 else 0
+            b = previous[x]
+            c = previous[x - 4] if x >= 4 else 0
+            if kind == 1:
+                line[x] = (line[x] + a) & 255
+            elif kind == 2:
+                line[x] = (line[x] + b) & 255
+            elif kind == 3:
+                line[x] = (line[x] + (a + b) // 2) & 255
+            elif kind == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        rows.append([tuple(line[i:i + 4]) for i in range(0, stride, 4)])
+        previous = line
+    return width, height, rows

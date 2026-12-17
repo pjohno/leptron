@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- A purple disc (two arcs) in the middle of the safe zone. -->
+    <path android:fillColor="@color/mark" android:pathData="M34,54a20,20 0 1,0 40,0a20,20 0 1,0 -40,0z"/>
+    <group android:rotation="45" android:pivotX="54" android:pivotY="54">
+        <clip-path android:pathData="M0,0h108v54h-108z"/>
+        <path android:pathData="M50,10h8v88h-8z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="0" android:startY="0" android:endX="0"
+                    android:endY="108" android:startColor="#ffffffff" android:endColor="#ff000000"/>
+            </aapt:attr>
+        </path>
+    </group>
+</vector>

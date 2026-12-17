@@ -5,6 +5,8 @@ use zip::ZipArchive;
 use axmldecoder::{Element, Node};
 use clap::{Arg, Command};
 
+mod art;
+mod pathdata;
 mod resources;
 
 fn peel_element(n: &Node) -> Result<&Element, String> {
@@ -164,8 +166,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .action(clap::ArgAction::SetTrue)
         )
         .arg(Arg::new("locale").long("locale").requires("json"))
-        .arg(Arg::new("resource-table").long("resource-table").requires("json")
+        .arg(Arg::new("resource-table").long("resource-table")
              .action(clap::ArgAction::Append))
+        .arg(Arg::new("split-apk").long("split-apk").requires("artwork")
+             .action(clap::ArgAction::Append))
+        .arg(Arg::new("artwork").long("artwork").value_name("FOLDER")
+             .help("Render the icon and Steam covers as PNG files into FOLDER and print a JSON report"))
         .get_matches();
 
     let apk_path = matches.get_one::<String>("apk").unwrap();
@@ -176,10 +182,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let verbose = matches.get_flag("verbose");
     let json = matches.get_flag("json");
 
+    let artwork = matches.get_one::<String>("artwork");
+    if artwork.is_some() && (json || print_activity_name || print_app_id || print_app_version || print_min_sdk_version) {
+        return Err("--artwork cannot be combined with --json or the --print options".into())
+    }
+    if matches.contains_id("resource-table") && !json && artwork.is_none() {
+        return Err("--resource-table needs --json or --artwork".into())
+    }
     if json && (print_activity_name || print_app_id || print_app_version || print_min_sdk_version) {
         return Err("--json cannot be combined with the --print options".into())
     }
-    if !json && !print_activity_name && !print_app_id && !print_app_version && !print_min_sdk_version {
+    if artwork.is_none() && !json && !print_activity_name && !print_app_id && !print_app_version && !print_min_sdk_version {
         return Err("Must provide one of --print-app-id, --print-activity-name, --print-app-version --print-min-sdk-version!".into())
     }
 
@@ -190,6 +203,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Use `axmldecoder` to parse the input binary XML file
     let xml = axmldecoder::parse(&manifest_data)?;
     let manifest = xml.get_root().as_ref().ok_or("AndroidManifest.xml has no root element")?;
+    if let Some(folder) = artwork {
+        let package = literal(peel_element(manifest)?.get_attributes().get("package"))
+            .ok_or("Manifest has no literal package attribute")?.to_string();
+        let tables = matches.get_many::<String>("resource-table").into_iter().flatten().cloned();
+        let mut resources = resources::Resources::read(apk_path, tables);
+        resources.add_split_apks(matches.get_many::<String>("split-apk").into_iter().flatten().cloned());
+        let candidates = art_candidates(manifest)?;
+        let report = art::write_set(&resources, &candidates, &package, std::path::Path::new(folder))?;
+        println!("{}", report);
+        return Ok(());
+    }
     if json {
         let locale = resources::locale(matches.get_one::<String>("locale").map(String::as_str))?;
         let tables = matches.get_many::<String>("resource-table").into_iter().flatten().cloned();
@@ -302,6 +326,47 @@ fn launcher_activity(application: &Node, verbose: bool) -> Result<Option<String>
         }
     }
     Ok(None)
+}
+
+fn reference(value: Option<&String>) -> Option<u32> {
+    value?.strip_prefix("ResourceValueType::Reference/")?.parse().ok()
+}
+
+// Icons: the launcher activity's (or alias's) own icon, the application
+// icon, then its round icon. Banners: the application's, then any activity's.
+fn art_candidates(manifest: &Node) -> Result<art::Candidates, String> {
+    let mut icons = Vec::new();
+    let mut banners = Vec::new();
+    let add = |list: &mut Vec<u32>, value: Option<u32>| {
+        if let Some(id) = value {
+            if !list.contains(&id) {
+                list.push(id);
+            }
+        }
+    };
+    if let Some(application) = filter_children(manifest, "application")?.next() {
+        if let Some(name) = launcher_activity(application, false)? {
+            for kind in ["activity-alias", "activity"] {
+                for node in filter_children(application, kind)? {
+                    let attributes = peel_element(node)?.get_attributes();
+                    if attributes.get("android:name") == Some(&name) {
+                        add(&mut icons, reference(attributes.get("android:icon")));
+                        add(&mut banners, reference(attributes.get("android:banner")));
+                    }
+                }
+            }
+        }
+        let attributes = peel_element(application)?.get_attributes();
+        add(&mut icons, reference(attributes.get("android:icon")));
+        add(&mut icons, reference(attributes.get("android:roundIcon")));
+        add(&mut banners, reference(attributes.get("android:banner")));
+        for kind in ["activity", "activity-alias"] {
+            for node in filter_children(application, kind)? {
+                add(&mut banners, reference(peel_element(node)?.get_attributes().get("android:banner")));
+            }
+        }
+    }
+    Ok(art::Candidates { icons, banners })
 }
 
 // Structured metadata for the Android Library. Unlike the --print options this

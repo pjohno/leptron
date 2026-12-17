@@ -70,6 +70,11 @@ def accounts():
 def values(metavar, dest, current=""):
     """Candidates for an argument, by its metavar or destination."""
     key = (metavar or dest or "").upper()
+    if key == "KIND=FILE":
+        kind, sep, file = current.partition("=")
+        if not sep:
+            return [name + "=" for name in ("portrait", "horizontal", "hero", "logo", "icon")]
+        return [kind + "=" + item for item in paths(file, (".png", ".jpg", ".jpeg", ".ico"))]
     if key == "VERSION|FILE":
         # A Lepton Runtime: a published version, or a bundle file.
         return paths(current, BUNDLE_TYPES)

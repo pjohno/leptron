@@ -50,11 +50,37 @@ pub fn locale(value: Option<&str>) -> Result<Config, String> {
 }
 
 pub struct Resources {
-    tables: Vec<(String, ResTable)>,
+    // (origin, table, archive the table was read from)
+    tables: Vec<(String, ResTable, String)>,
     pub incomplete: bool,
 }
 
+/// A resource value after following references, with the archive whose
+/// table defined it (file paths are looked up there first).
+pub struct Found {
+    pub kind: u8,
+    pub data: u32,
+    pub string: Option<String>,
+    pub archive: String,
+}
+
 impl Resources {
+    /// Split APKs (zips) whose tables and files are read as well.
+    pub fn add_split_apks(&mut self, apks: impl Iterator<Item = String>) {
+        let mut remaining = TOTAL_LIMIT;
+        for (index, path) in apks.enumerate() {
+            if index == MAX_SPLITS {
+                self.incomplete = true;
+                break;
+            }
+            let before = self.tables.len();
+            self.read_base(&path, &mut remaining);
+            if let Some(table) = self.tables.get_mut(before) {
+                table.0 = format!("split-apk:{}", index + 1);
+            }
+        }
+    }
+
     pub fn read(apk: &str, splits: impl Iterator<Item = String>) -> Self {
         let mut result = Self { tables: Vec::new(), incomplete: false };
         let mut remaining = TOTAL_LIMIT;
@@ -66,8 +92,8 @@ impl Resources {
                 result.incomplete = true;
                 break;
             }
-            match File::open(path) {
-                Ok(file) => result.push(file, format!("split:{}", index + 1), &mut remaining),
+            match File::open(&path) {
+                Ok(file) => result.push(file, format!("split:{}", index + 1), path, &mut remaining),
                 Err(_) => result.incomplete = true,
             }
         }
@@ -78,13 +104,13 @@ impl Resources {
         let Ok(file) = File::open(path) else { self.incomplete = true; return };
         let Ok(mut zip) = ZipArchive::new(file) else { self.incomplete = true; return };
         match zip.by_name("resources.arsc") {
-            Ok(entry) => self.push(entry, "base".into(), remaining),
+            Ok(entry) => self.push(entry, "base".into(), path.to_string(), remaining),
             Err(zip::result::ZipError::FileNotFound) => {}
             Err(_) => self.incomplete = true,
         };
     }
 
-    fn push(&mut self, input: impl Read, origin: String, remaining: &mut u64) {
+    fn push(&mut self, input: impl Read, origin: String, archive: String, remaining: &mut u64) {
         let cap = TABLE_LIMIT.min(*remaining);
         let mut bytes = Vec::new();
         if cap == 0 || input.take(cap + 1).read_to_end(&mut bytes).is_err() || bytes.len() as u64 > cap {
@@ -98,7 +124,7 @@ impl Resources {
         match ResTable::parse(bytes) {
             Ok(table) => {
                 self.incomplete |= !table.warnings().is_empty();
-                self.tables.push((origin, table));
+                self.tables.push((origin, table, archive));
             }
             Err(_) => self.incomplete = true,
         }
@@ -126,7 +152,7 @@ impl Resources {
             }
             seen.push(id);
             let mut best: Option<(asc_arsc::ConfigValue, &ResTable, &str)> = None;
-            for (origin, table) in &self.tables {
+            for (origin, table, _) in &self.tables {
                 if let Some(entry) = table.best_value(id, requested) {
                     if best.as_ref().is_none_or(|(previous, _, _)|
                         entry.config.is_better_than(&previous.config, requested)) {
@@ -145,6 +171,51 @@ impl Resources {
             }
         }
         None
+    }
+}
+
+impl Resources {
+    /// The value of `id` for a device described by `requested`, following
+    /// references. Framework (0x01) references and attributes are not
+    /// resolved: they return None.
+    pub fn value(&self, mut id: u32, requested: &Config) -> Option<Found> {
+        let mut seen = Vec::new();
+        for _ in 0..16 {
+            if seen.contains(&id) || id >> 24 == 1 {
+                return None;
+            }
+            seen.push(id);
+            let mut best: Option<(asc_arsc::ConfigValue, &ResTable, &str)> = None;
+            for (_, table, archive) in &self.tables {
+                if let Some(entry) = table.best_value(id, requested) {
+                    if best.as_ref().is_none_or(|(previous, _, _)|
+                        entry.config.is_better_than(&previous.config, requested)) {
+                        best = Some((entry, table, archive));
+                    }
+                }
+            }
+            let (entry, table, archive) = best?;
+            match entry.value {
+                EntryValue::Simple(value) if value.is_reference() => id = value.data,
+                EntryValue::Simple(value) => {
+                    let string = (value.kind == asc_arsc::TYPE_STRING)
+                        .then(|| table.string(value.data).map(|text| text.into_owned())).flatten();
+                    return Some(Found { kind: value.kind, data: value.data, string, archive: archive.to_string() });
+                }
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    pub fn archives(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for (_, _, archive) in &self.tables {
+            if !out.contains(archive) {
+                out.push(archive.clone());
+            }
+        }
+        out
     }
 }
 

@@ -7,7 +7,11 @@ edition = "2021"
 zip = "0.6"
 axmldecoder = "0.5.0"
 asc-arsc = "=0.1.1"
+asc-axml = "=0.1.1"
 clap = "4.5.41"
+png = "=0.18.1"
+image-webp = "=0.2.5"
+tiny-skia = { version = "=0.12.0", default-features = false, features = ["std", "png-format"] }
 
 # Try to make this as small on disk as possible
 [profile.release]

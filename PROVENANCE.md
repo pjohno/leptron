@@ -66,6 +66,9 @@ from this list.
 | `tests/test_transactions.py` | Original signature policy fixtures. | MIT, The Leptron contributors |
 | `tests/test_catalogue.py` | Original read-only catalogue and lock tests. | MIT, The Leptron contributors |
 | `tests/test_steam_integration.py` | Original Steam shortcut integration tests. | MIT, The Leptron contributors |
+| `tests/steam_home.py` | Original shared Steam test home. | MIT, The Leptron contributors |
+| `tests/test_artwork.py` | Original artwork renderer and Steam artwork tests. | MIT, The Leptron contributors |
+| `tests/fixtures/artwork/` | Synthetic resources (solid colours, simple shapes), their generator and build script, and the unsigned APKs aapt2 compiled from them. | MIT, The Leptron contributors |
 | `tests/test_usability.py` | Original completion, output, confirmation and Steam shortcut tests. | MIT, The Leptron contributors |
 | `lib/leptron/library.py` | Original selection logic; uses the pinned format subset below | MIT, The Leptron contributors |
 | `lib/leptron/library_format.py` | Generated projection of Lepton's Library format module at 6f4e4d3030df731780063f2e842e5b94582f3afc. See docs/library-format.md. | MIT, Valve Corporation and The Leptron contributors |
@@ -75,11 +78,12 @@ from this list.
 | `tests/test_library.py` | Original | MIT, The Leptron contributors |
 | `tests/fixtures/library/` | Synthetic and reusable Library fixture data | MIT, The Leptron contributors |
 | `tests/fixtures/labels/` | Synthetic manifests/resources and compiled APK fixtures. No application data from existing Libraries. | MIT, The Leptron contributors |
-| `vendor/apk-info-extractor/` | Rust source and original dependency pins from Lepton's APK metadata reader at 163ac1fd346154d59fede6a40bf206655975cc37. Resource lookup, manifest label selection and additive JSON fields are Leptron changes. The new asc-arsc 0.1.1 source records Git 33f192967f30edb6d3fd626f9455755716506096. Cargo.lock records crate checksums. See docs/library-format.md. | MIT (port notice and Leptron changes); separately licensed dependencies |
+| `vendor/apk-info-extractor/` | Rust source and original dependency pins from Lepton's APK metadata reader at 163ac1fd346154d59fede6a40bf206655975cc37. Resource lookup, manifest label selection, additive JSON fields and the `--artwork` renderer (`src/art.rs`, `src/pathdata.rs`: icon and banner selection, PNG/WebP decoding, adaptive, vector and shape drawables, generated covers) are Leptron changes. The renderer uses the pinned `png` 0.18.1, `image-webp` 0.2.5 and `tiny-skia` 0.12.0 crates (decision G3); their notices are collected by the build. The new asc-arsc 0.1.1 source records Git 33f192967f30edb6d3fd626f9455755716506096. Cargo.lock records crate checksums. See docs/library-format.md. | MIT (port notice and Leptron changes); separately licensed dependencies |
 
 | `lib/leptron/storage.py` | Original allocated storage reporting. | MIT, The Leptron contributors |
 | `extra/artwork/` | Leptron's icons, wordmarks and social preview, from the Lepton family themes (17 December 2026). Not shipped in the package. | MIT, The Leptron contributors |
 | `lib/leptron/ui.py` | Original prompts and text layout for the command line. | MIT, The Leptron contributors |
+| `lib/leptron/artwork.py` | Original artwork cache and Steam grid handling. The artwork kinds, grid file names and image checks follow Lepton's `compat_tool/tools/lepton-add-game` at 68621aa. | MIT, The Leptron contributors |
 | `lib/leptron/completion.py` | Original completion walker over Leptron's own parser. It keeps the word protocol of Lepton's `leptron __complete` at 68621aa so either program serves either script. | MIT, The Leptron contributors |
 | `lib/leptron/completions/` | The bash, zsh and fish scripts, unmodified from Lepton's `compat_tool/tools/completions/` at 68621aa (written for the earlier leptron command in that repository). | MIT, The Leptron contributors |
 | `lib/leptron/steam_shortcuts.py` | Shortcut AppID, binary `shortcuts.vdf` and `config.vdf` mapping code derived from Lepton's `compat_tool/tools/lepton-add-game` and `lepton_steam.py` at 68621aa; account choice, the plan/write split, backups and rollback are new. The Google Play launch file text is Lepton's, byte for byte, so existing shortcuts keep their AppID. | MIT, Valve Corporation and The Leptron contributors |

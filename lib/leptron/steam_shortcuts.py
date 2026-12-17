@@ -178,11 +178,11 @@ def integer(key, value):
     return b"\x02" + key.encode() + b"\x00" + struct.pack("<I", value)
 
 
-def shortcut_entry(slot, appid, name, target, options=""):
+def shortcut_entry(slot, appid, name, target, options="", icon=""):
     content = b"\x00" + str(slot).encode() + b"\x00"
     content += integer("appid", appid)
     for key, value in (("AppName", name), ("Exe", '"{}"'.format(target)), ("StartDir", '"{}"'.format(target.parent)),
-                       ("icon", ""), ("ShortcutPath", ""), ("LaunchOptions", options)):
+                       ("icon", icon), ("ShortcutPath", ""), ("LaunchOptions", options)):
         content += string(key, value)
     for key, value in (("IsHidden", 0), ("AllowDesktopConfig", 1), ("AllowOverlay", 1), ("OpenVR", 0), ("Devkit", 0)):
         content += integer(key, value)
@@ -454,7 +454,7 @@ def shortcuts_of(user):
     return path, data, entries
 
 
-def plan_add(steam, user, target, name, tool_id):
+def plan_add(steam, user, target, name, tool_id, icon=""):
     """What adding a shortcut does, without writing: (changes, details)."""
     target = Path(target)
     if not name or any(char in name for char in "\x00\r\n"):
@@ -473,7 +473,7 @@ def plan_add(steam, user, target, name, tool_id):
     slot = 0
     while str(slot) in entries:
         slot += 1
-    new = data[:insertion] + shortcut_entry(slot, app, name, target) + (data[insertion:] if data else b"\x08")
+    new = data[:insertion] + shortcut_entry(slot, app, name, target, icon=str(icon or "")) + (data[insertion:] if data else b"\x08")
     if not data:
         new = b"\x00shortcuts\x00" + new + b"\x08"
     read_binary(new)  # never write what cannot be read back
@@ -484,6 +484,69 @@ def plan_add(steam, user, target, name, tool_id):
     new_config = with_mapping(original_config.decode("utf-8"), app, tool_id).encode("utf-8")
     reused = (Path(steam) / "steamapps/compatdata" / str(app)).is_dir()
     return [(path, data, new), (config, original_config, new_config)], {"appid": app, "reused_compatdata": reused}
+
+
+def field_spans(data, start, end):
+    """{lower-case key: (type, value start, value end)} of the fields of the
+    shortcut whose value runs from START to END."""
+    spans = {}
+    pos = start
+    while pos < end - 1:
+        kind = data[pos]
+        name, value = cstr(data, pos + 1)
+        if kind == 0:
+            depth, pos = 1, value
+            while depth and pos < end:  # skip a nested list such as tags
+                if data[pos] == 8:
+                    depth -= 1
+                    pos += 1
+                elif data[pos] == 0:
+                    depth += 1
+                    pos = cstr(data, pos + 1)[1]
+                elif data[pos] == 1:
+                    pos = cstr(data, cstr(data, pos + 1)[1])[1]
+                elif data[pos] == 2:
+                    pos = cstr(data, pos + 1)[1] + 4
+                elif data[pos] == 7:
+                    pos = cstr(data, pos + 1)[1] + 8
+                else:
+                    raise ValueError("Unexpected fields in shortcuts.vdf; Leptron does not change it")
+            continue
+        if kind == 1:
+            after = cstr(data, value)[1]
+        elif kind == 2:
+            after = value + 4
+        elif kind == 7:
+            after = value + 8
+        else:
+            raise ValueError("Unexpected fields in shortcuts.vdf; Leptron does not change it")
+        spans[name.lower()] = (kind, value, after)
+        pos = after
+    return spans
+
+
+def plan_icon(user, appid, icon):
+    """(path, original, new) setting the icon of shortcut APPID in USER's
+    shortcuts.vdf to ICON, or None when it already is."""
+    path, data, entries = shortcuts_of(user)
+    spans = []
+    read_binary(data, spans)
+    for name, start, value_start, end in spans:
+        entry = entries[name]
+        if not isinstance(entry, dict) or entry.get("appid") != appid:
+            continue
+        if entry.get("icon", entry.get("Icon")) == str(icon):
+            return None
+        fields = field_spans(data, value_start, end)
+        value = str(icon).encode("utf-8") + b"\x00"
+        if "icon" in fields and fields["icon"][0] == 1:
+            _, begin, after = fields["icon"]
+            new = data[:begin] + value + data[after:]
+        else:
+            new = data[:end - 1] + b"\x01icon\x00" + value + data[end - 1:]
+        read_binary(new)
+        return path, data, new
+    raise SteamError("not-in-steam", "The shortcut changed in Steam. Try again. Nothing was changed.")
 
 
 def plan_remove(steam, target):
