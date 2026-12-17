@@ -80,6 +80,11 @@ class Output(HomeTestCase):
         self.leptron("library", "create", self.root, check=0)
         catalogue_entry(self.root)
 
+    def test_steam_list_without_steam_says_nothing_was_listed(self):
+        code, out, err = self.leptron("steam", "list", check=3)
+        self.assertIn("Steam shortcuts not listed", err)
+        self.assertNotIn("not changed", err)
+
     def test_list_is_a_table(self):
         code, out, err = self.leptron("list", check=0)
         rows = [line.split("\t") for line in out.splitlines()]

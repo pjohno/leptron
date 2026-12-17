@@ -787,6 +787,12 @@ def app_info_text(entry):
     return "\n".join(lines)
 
 
+def steam_heading(args):
+    if args.steam_command == "list":
+        return "Steam shortcuts not listed"
+    return "Steam shortcut not changed"
+
+
 def cmd_steam(args):
     from leptron import application, catalogue, settings
     try:
@@ -801,9 +807,9 @@ def cmd_steam(args):
     except application.RuntimeFailure as exc:
         return finish(args, exc.outcome, None)
     except catalogue.CatalogueError as exc:
-        return local_failure(args, "Steam shortcut not changed", exc.reason, exc, data=exc.details)
+        return local_failure(args, steam_heading(args), exc.reason, exc, data=exc.details)
     except (settings.SettingsError, ValueError, OSError) as exc:
-        return local_failure(args, "Steam shortcut not changed", "steam-files", exc)
+        return local_failure(args, steam_heading(args), "steam-files", exc)
     emit(dict(result, status="ok", source="leptron"), args.json, steam_text(args, result))
     return EXIT_OK
 
