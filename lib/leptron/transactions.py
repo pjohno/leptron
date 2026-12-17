@@ -13,7 +13,32 @@ import sys
 import tempfile
 import uuid
 
-from leptron import apk, catalogue, library, library_format as fmt, settings
+from leptron import apk, catalogue, library, library_format as fmt, settings, ui
+
+UNVERIFIED = ("The APK's signature could not be checked because apksigner is not installed (on Fedora: "
+              "'sudo dnf install apksigner'; on Debian or Ubuntu: 'sudo apt install apksigner'; SteamOS has none). "
+              "Without the check, Leptron cannot tell whether a later update comes from the same developer.")
+
+STATE_TEXT = {
+    "would-install": "will be added to the Library", "stored": "added to the Library",
+    "would-stage": "update will be staged; it is installed at the next start", "staged":
+    "update staged; it is installed when the app next starts", "unchanged": "nothing to change",
+    "would-cancel": "the staged update will be cancelled", "cancelled": "staged update cancelled",
+    "would-restore": "the previous APK will be restored", "restored": "previous APK restored",
+    "would-repair": "the interrupted change will be finished", "repaired": "interrupted change finished",
+    "would-reinstall": "will be installed again at the next start, keeping its data",
+    "reinstall-scheduled": "will be installed again at the next start, keeping its data",
+    "would-change": "names will be refreshed", "refreshed": "names refreshed",
+}
+
+
+def summary(result):
+    lines = []
+    for row in result.get("apps", [result]):
+        lines.append("{}: {}".format(row.get("package"), STATE_TEXT.get(row.get("state"), row.get("state"))))
+        for field, change in row.get("changes", {}).items():
+            lines.append("  {}: {} -> {}".format(field.replace("_", " "), change["from"], change["to"]))
+    return lines
 
 
 class Refusal(catalogue.CatalogueError):
@@ -64,21 +89,21 @@ def plan_digest(state):
 
 
 def confirm(args, result, required):
+    """True to go ahead. --yes alone confirms the plan made now (decision
+    D1); --expect PLAN still refuses a plan that changed since review."""
     if args.dry_run:
         return False
     if args.expect is not None and args.expect != result["plan"]:
         raise Refusal("plan-changed", "The Library or input changed. Review a fresh dry-run.", **result)
-    if required and args.yes and args.expect is None:
-        raise Refusal("confirmation-required", "Review a dry-run, then pass its plan with --yes --expect PLAN.", **result)
     if not required or args.yes:
         return True
-    if not args.json and sys.stdin.isatty():
-        print(json.dumps(result, indent=2, ensure_ascii=True), file=sys.stderr)
-        sys.stderr.write("Apply this change? [y/N] ")
-        sys.stderr.flush()
-        if sys.stdin.readline().strip().lower() in {"y", "yes"}:
+    if ui.interactive(args):
+        ui.say("\n".join(summary(result)))
+        if ui.ask("Continue?"):
             return True
-    raise Refusal("confirmation-required", "Review the plan before confirming with --yes.", **result)
+        raise Refusal("cancelled", "Nothing was changed.", **result)
+    raise Refusal("confirmation-required", "Nothing was changed. Run the command again with --yes to do this.",
+                  **result)
 
 
 def resolve(app):
@@ -279,7 +304,12 @@ def import_package(args, update):
         if unchanged:
             return result
         if not args.dry_run and signatures == "unverified" and not args.accept_unverified:
-            raise Refusal("unverified-signature", "Explicitly accept this unverified package with --accept-unverified.", **result)
+            if not ui.interactive(args):
+                raise Refusal("unverified-signature", UNVERIFIED + " To add it anyway, run the command again with "
+                              "--accept-unverified.", **result)
+            ui.say(UNVERIFIED)
+            if not ui.ask("Add {} without checking its signature?".format(package)):
+                raise Refusal("cancelled", "Nothing was changed.", **result)
         if same_version and not args.dry_run and not args.replace_same_version:
             raise Refusal("same-version", "Use --replace-same-version to authorise different bytes for the same version.", **result)
         if not confirm(args, result, bool(candidate or same_version)):

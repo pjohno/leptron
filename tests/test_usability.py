@@ -1,0 +1,352 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Leptron contributors
+"""Phase 2e.7: completion, old command names, readable output, confirmation
+and Steam shortcuts."""
+import argparse
+import json
+import os
+import struct
+import zlib
+from pathlib import Path
+from unittest import mock
+
+from library_cases import catalogue_entry
+from support import HomeTestCase, ROOT
+
+CONFIG_VDF = '''"InstallConfigStore"
+{
+\t"Software"
+\t{
+\t\t"Valve"
+\t\t{
+\t\t\t"Steam"
+\t\t\t{
+\t\t\t\t"AutoUpdateWindowEnabled"\t\t"0"
+\t\t\t}
+\t\t}
+\t}
+}
+'''
+
+
+class Completion(HomeTestCase):
+    def complete(self, *words):
+        code, out, err = self.leptron("__complete", *words, check=0)
+        self.assertEqual(err, "")
+        return out.splitlines()
+
+    def test_commands_options_and_values(self):
+        commands = self.complete("")
+        for name in ("install", "run", "steam", "runtime", "completion", "uninstall"):
+            self.assertIn(name, commands)
+        self.assertNotIn("__complete", commands)
+        self.assertEqual(self.complete("ru"), ["run", "runtime"])
+        self.assertEqual(self.complete("steam", ""), ["add", "list", "remove"])
+        self.assertIn("--delete-data", self.complete("uninstall", "--d"))
+        self.assertEqual(self.complete("completion", "z"), ["zsh"])
+        # help completes command names, never options.
+        self.assertEqual(self.complete("help", "runtime", "u"), ["update", "use"])
+        self.assertEqual(self.complete("--json", "vers"), ["version"])
+
+    def test_paths_and_the_runtime_protocol(self):
+        folder = self.work / "apks"
+        (folder / "sub").mkdir(parents=True)
+        for name in ("a.apk", "b.XAPK", "c.txt"):
+            (folder / name).write_text("")
+        prefix = str(folder) + "/"
+        self.assertEqual(self.complete("install", prefix),
+                         [prefix + "a.apk", prefix + "b.XAPK", prefix + "sub/"])
+        self.assertEqual(self.complete("library", "use", prefix), [prefix + "sub/"])
+        # The Lepton Runtime's scripts call with --shell=bash and quoted words.
+        quoted = "'" + prefix + "a"
+        self.assertEqual(self.complete("--shell=bash", "install", quoted), [prefix + "a.apk"])
+        self.assertEqual(self.complete("--", "install", prefix + "a"), [prefix + "a.apk"])
+
+    def test_completion_never_fails(self):
+        for words in (["no-such", "--x=", ""], ["run", "--runtime=", ""], ["\x7f\n"], ["--shell=fish"]):
+            self.complete(*words)
+
+    def test_scripts_are_marked_and_call_the_completer(self):
+        for shell in ("bash", "zsh", "fish"):
+            code, out, err = self.leptron("completion", shell, check=0)
+            self.assertIn("LEPTRON_COMPLETION=1", out)
+            self.assertIn("leptron __complete", out)
+
+
+class OldNames(HomeTestCase):
+    def test_old_names_print_their_replacement(self):
+        for old, new in (("add-to-steam", "leptron steam add"), ("remove-from-steam", "leptron steam remove"),
+                         ("forget", "leptron library disconnect"), ("apply", "leptron update APP --now")):
+            code, out, err = self.leptron(old, "com.example", check=2)
+            self.assertIn("'{}' is now '{}".format(old, new), err)
+            self.assertEqual(out, "")
+
+
+class Output(HomeTestCase):
+    def setUp(self):
+        super().setUp()
+        self.root = self.work / "Library"
+        self.leptron("library", "create", self.root, check=0)
+        catalogue_entry(self.root)
+
+    def test_list_is_a_table(self):
+        code, out, err = self.leptron("list", check=0)
+        rows = [line.split("\t") for line in out.splitlines()]
+        self.assertEqual(rows[0], ["Name", "Package ID", "Version", "Lepton Runtime", "Steam"])
+        self.assertEqual(rows[1], ["Example Game", "com.example.game", "One (1)", "not chosen", "-"])
+        self.assertNotIn("recorded revisions", out)
+        code, out, err = self.leptron("list", "--long", check=0)
+        self.assertIn("Android installation unknown", out)
+
+    def test_narrow_tables_keep_package_ids_whole(self):
+        from leptron import ui
+        rows = [("Name", "Package ID", "Version"),
+                ("A very long application name indeed", "com.example.a.very.long.package", "1.2.3-beta (123456789)")]
+        lines = ui.columns(rows, width=70)
+        self.assertIn("com.example.a.very.long.package", lines[1])
+        self.assertLessEqual(max(len(line) for line in lines), 70)
+        self.assertIn("…", lines[1])
+
+    def test_info_explains_the_app(self):
+        code, out, err = self.leptron("info", "com.example.game", check=0)
+        self.assertIn("Example Game (com.example.game)", out)
+        self.assertIn("Installed:        not yet", out)
+        self.assertIn("leptron runtime use R --app com.example.game", out)
+        self.assertNotIn("Live state", out)
+
+
+class Confirmation(HomeTestCase):
+    def args(self, **values):
+        base = dict(dry_run=False, expect=None, yes=False, json=True)
+        base.update(values)
+        return argparse.Namespace(**base)
+
+    def test_yes_alone_confirms_and_expect_still_checks(self):
+        from leptron import transactions
+        result = {"plan": "abc", "package": "com.example.game"}
+        self.assertTrue(transactions.confirm(self.args(yes=True), result, True))
+        self.assertTrue(transactions.confirm(self.args(), result, False))
+        self.assertFalse(transactions.confirm(self.args(dry_run=True, yes=True), result, True))
+        with self.assertRaises(transactions.Refusal) as caught:
+            transactions.confirm(self.args(), result, True)
+        self.assertEqual(caught.exception.reason, "confirmation-required")
+        self.assertIn("--yes", str(caught.exception))
+        with self.assertRaises(transactions.Refusal) as caught:
+            transactions.confirm(self.args(yes=True, expect="other"), result, True)
+        self.assertEqual(caught.exception.reason, "plan-changed")
+
+    def test_unverified_signature_is_explained(self):
+        from leptron import transactions
+        self.assertIn("apksigner", transactions.UNVERIFIED)
+
+
+class SteamShortcuts(HomeTestCase):
+    def setUp(self):
+        super().setUp()
+        self.steam = self.work / "Steam"
+        self.user = self.steam / "userdata/12345678"
+        (self.user / "config").mkdir(parents=True)
+        (self.steam / "config").mkdir(parents=True)
+        (self.steam / "config/config.vdf").write_text(CONFIG_VDF)
+        (self.steam / "config/loginusers.vdf").write_text(
+            '"users"\n{\n\t"76561198000000000"\n\t{\n\t\t"AccountName"\t\t"player"\n'
+            '\t\t"PersonaName"\t\t"Player One"\n\t}\n}\n')
+        self.target = self.work / "Library/com.example.game/com.example.game.apk"
+        self.target.parent.mkdir(parents=True)
+        self.target.write_bytes(b"apk")
+        self.proc = self.work / "proc"
+        self.proc.mkdir()
+        patcher = mock.patch.dict(os.environ, {"LEPTRON_PROC_ROOT": str(self.proc)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_add_list_and_remove(self):
+        from leptron import steam_shortcuts as shortcuts
+        accounts = shortcuts.users(self.steam)
+        self.assertEqual([user.name for user, _ in accounts], ["12345678"])
+        user, _ = shortcuts.select_user(self.steam)
+        changes, details = shortcuts.plan_add(self.steam, user, self.target, "Example Game", "lepton_x86_64_t")
+        expected = zlib.crc32('"{}"Example Game'.format(self.target).encode()) | 0x80000000
+        self.assertEqual(details["appid"], expected)
+        shortcuts.write(changes)
+        data = (self.user / "config/shortcuts.vdf").read_bytes()
+        self.assertTrue(data.startswith(b"\x00shortcuts\x00\x000\x00\x02appid\x00" + struct.pack("<I", expected)))
+        self.assertTrue(data.endswith(b"\x08\x08"))
+        self.assertTrue((self.steam / "config/config.vdf.leptron-backup").is_file())
+        self.assertEqual(shortcuts.assignments(self.steam), {expected: "lepton_x86_64_t"})
+        rows, complete = shortcuts.listing(self.steam, {self.target: "com.example.game"})
+        self.assertTrue(complete)
+        self.assertEqual([(row["package"], row["appid"], row["name"], row["tool"]) for row in rows],
+                         [("com.example.game", expected, "Example Game", "lepton_x86_64_t")])
+        with self.assertRaises(shortcuts.SteamError) as caught:
+            shortcuts.plan_add(self.steam, user, self.target, "Other name", "lepton_x86_64_t")
+        self.assertEqual(caught.exception.reason, "already-in-steam")
+        changes, removed = shortcuts.plan_remove(self.steam, self.target)
+        self.assertEqual([row["appid"] for row in removed], [expected])
+        shortcuts.write(changes)
+        self.assertEqual(shortcuts.listing(self.steam, {self.target: "com.example.game"})[0], [])
+        self.assertEqual(shortcuts.assignments(self.steam), {})
+        self.assertIn('"AutoUpdateWindowEnabled"', (self.steam / "config/config.vdf").read_text())
+
+    def test_nothing_is_written_while_steam_runs(self):
+        from leptron import steam_shortcuts as shortcuts
+        user, _ = shortcuts.select_user(self.steam)
+        changes, _ = shortcuts.plan_add(self.steam, user, self.target, "Example Game", "lepton_x86_64_t")
+        process = self.proc / "4242"
+        process.mkdir()
+        (process / "comm").write_text("steam\n")
+        before = (self.steam / "config/config.vdf").read_bytes()
+        with self.assertRaises(shortcuts.SteamError) as caught:
+            shortcuts.write(changes)
+        self.assertEqual(caught.exception.reason, "steam-running")
+        self.assertFalse((self.user / "config/shortcuts.vdf").exists())
+        self.assertEqual((self.steam / "config/config.vdf").read_bytes(), before)
+
+    def test_a_file_changed_after_planning_is_refused(self):
+        from leptron import steam_shortcuts as shortcuts
+        user, _ = shortcuts.select_user(self.steam)
+        changes, _ = shortcuts.plan_add(self.steam, user, self.target, "Example Game", "lepton_x86_64_t")
+        (self.steam / "config/config.vdf").write_text(CONFIG_VDF + "\n")
+        with self.assertRaises(shortcuts.SteamError) as caught:
+            shortcuts.write(changes)
+        self.assertEqual(caught.exception.reason, "steam-changed")
+        self.assertFalse((self.user / "config/shortcuts.vdf").exists())
+
+    def test_several_accounts_need_a_choice(self):
+        from leptron import steam_shortcuts as shortcuts
+        (self.steam / "userdata/87654321/config").mkdir(parents=True)
+        with self.assertRaises(shortcuts.SteamError):
+            shortcuts.select_user(self.steam)
+        user, _ = shortcuts.select_user(self.steam, "87654321")
+        self.assertEqual(user.name, "87654321")
+
+
+class FakeRuntimeCalls:
+    """runtime.call for profile-other and profile-retention, recording calls."""
+
+    def __init__(self, other):
+        self.other = other
+        self.calls = []
+
+    def __call__(self, tool, args, timeout):
+        args = [str(arg) for arg in args]
+        self.calls.append(args)
+        yes = "--yes" in args
+        expect = args[args.index("--expect") + 1] if "--expect" in args else None
+        if args[:2] == ["profile-other", "list"]:
+            return {"status": "ok", "result": {"profiles": self.other}}
+        if args[:2] == ["profile-other", "remove"]:
+            path = args[args.index("--profile") + 1]
+            digest = "other-" + path
+            if not yes:
+                return {"status": "ok", "result": {"state": "planned", "digest": digest}}
+            assert expect == digest, (expect, digest)
+            return {"status": "ok", "result": {"state": "removed"}}
+        if args[0] == "profile-retention":
+            if not yes:
+                return {"status": "ok", "result": {"state": "planned", "digest": "main",
+                                                   "plan": {"digest": "main", "other_profiles": []}}}
+            assert expect == "main", expect
+            return {"status": "ok", "result": {"state": "applied"}}
+        raise AssertionError(args)
+
+
+class RuntimeFlows(HomeTestCase):
+    def setUp(self):
+        super().setUp()
+        self.root = self.work / "Library"
+        self.leptron("library", "create", self.root, check=0)
+        catalogue_entry(self.root)
+        self.old = str(self.work / "Steam/steamapps/compatdata/2630313801")
+        row = {"path": self.old, "origin": "steam", "appid": 2630313801, "exists": True, "made_by": None,
+               "supported": False, "size": 4096}
+        self.fake = FakeRuntimeCalls([row])
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("XDG_")}
+        environment["HOME"] = str(self.home)
+        for patcher in (mock.patch.dict(os.environ, environment, clear=True),
+                        mock.patch("leptron.runtime.call", self.fake),
+                        mock.patch("leptron.application.session_runtime",
+                                   lambda capability, wanted=None: ("/fake", {"capabilities": [capability]}))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def main(self, *argv):
+        import contextlib
+        import io
+        from leptron import cli
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main([str(arg) for arg in argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def applied(self):
+        return [call[:2] for call in self.fake.calls if "--yes" in call]
+
+    def test_uninstall_without_yes_changes_nothing_and_says_how(self):
+        code, out, err = self.main("uninstall", "com.example.game", "--delete-data")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Also deleted: Steam shortcut data, AppID 2630313801 (from before v0.5.0", out)
+        self.assertIn("Run the command again with --yes", out)
+        self.assertEqual(self.applied(), [])
+
+    def test_uninstall_delete_data_with_yes_removes_the_other_data_first(self):
+        code, out, err = self.main("uninstall", "com.example.game", "--delete-data", "--yes")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.applied(), [["profile-other", "remove"], ["profile-retention", "uninstall-delete"]])
+
+    def test_profile_remove_takes_any_other_data_path(self):
+        code, out, err = self.main("profile", "remove", self.old, "--yes")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.applied(), [["profile-other", "remove"]])
+        removal = next(call for call in self.fake.calls if "--yes" in call)
+        self.assertEqual(removal[removal.index("--profile") + 1], self.old)
+
+    def test_reset_all_without_a_profile_deletes_the_other_data(self):
+        code, out, err = self.main("reset", "com.example.game", "--all", "--yes")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.applied(), [["profile-other", "remove"]])
+
+
+class RuntimeChoice(HomeTestCase):
+    def setUp(self):
+        super().setUp()
+        self.root = self.work / "Library"
+        self.leptron("library", "create", self.root, check=0)
+        self.directory, _ = catalogue_entry(self.root)
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("XDG_")}
+        environment["HOME"] = str(self.home)
+        patcher = mock.patch.dict(os.environ, environment, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def entry(self, version):
+        root = str(self.work / ("lepton_x86_64_" + version))
+        return {"root": root, "tool_id": "lepton_x86_64_" + version, "version": "v" + version, "place": "standalone",
+                "describe": {"tool_id": "lepton_x86_64_" + version}}
+
+    def test_the_only_runtime_is_chosen_and_saved(self):
+        from leptron import application
+        only = self.entry("0.5.0-dev.41")
+        args = argparse.Namespace(json=True)
+        import contextlib
+        import io
+        told = io.StringIO()
+        with mock.patch("leptron.application.usable", lambda capability: [only]), \
+                mock.patch("leptron.application.session_runtime", lambda capability, wanted=None: (wanted, {})), \
+                contextlib.redirect_stderr(told):
+            tool, _ = application.app_runtime({}, None, "launch-checked-revision", args, "com.example.game")
+        self.assertIn("will use Lepton Runtime 0.5.0-dev.41", told.getvalue())
+        self.assertEqual(tool, only["root"])
+        saved = json.loads((self.directory / "config.json").read_text())["preferred_runtime"]
+        self.assertEqual(saved, {"path": only["root"], "tool_id": only["tool_id"]})
+
+    def test_several_runtimes_without_a_terminal_are_listed(self):
+        from leptron import application, transactions
+        found = [self.entry("0.5.0-dev.41"), self.entry("0.5.0-dev.42")]
+        with mock.patch("leptron.application.usable", lambda capability: found):
+            with self.assertRaises(transactions.Refusal) as caught:
+                application.app_runtime({}, None, "launch-checked-revision", argparse.Namespace(json=True),
+                                        "com.example.game")
+        self.assertEqual(caught.exception.reason, "runtime-choice-required")
+        self.assertIn("0.5.0-dev.41, 0.5.0-dev.42", str(caught.exception))
+        self.assertNotIn("preferred_runtime", json.loads((self.directory / "config.json").read_text()))

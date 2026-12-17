@@ -13,7 +13,7 @@ import os
 import sys
 
 import leptron
-from leptron import discovery, paths, releases, runtime, runtime_install, settings
+from leptron import completion, discovery, paths, releases, runtime, runtime_install, settings, ui
 
 EXIT_OK, EXIT_ERROR, EXIT_USAGE, EXIT_REFUSED = 0, 1, 2, 3
 
@@ -657,7 +657,8 @@ def cmd_inspect(args):
 def cmd_catalogue(args):
     from leptron import catalogue, library, settings
     app = getattr(args, "app", None)
-    detailed = app is not None or args.long
+    long = getattr(args, "long", False)
+    detailed = app is not None or long
     try:
         result = catalogue.read(app, verify=detailed)
     except catalogue.CatalogueError as exc:
@@ -667,9 +668,170 @@ def cmd_catalogue(args):
     except (OSError, ValueError, RuntimeError) as exc:
         return local_failure(args, "Android Library catalogue could not be read", "library-io", exc, error=True)
     apps = [result["app"]] if app is not None else result["apps"]
-    text = "\n".join(catalogue.describe(entry, detailed) for entry in apps) or "The Android Library has no apps."
-    emit(dict(result, status="ok", source="leptron"), args.json, text)
+    if args.json:
+        emit(dict(result, status="ok", source="leptron"), True)
+        return EXIT_OK
+    if long:
+        text = "\n".join(catalogue.describe(entry, True) for entry in apps)
+    elif app is not None:
+        text = app_info_text(result["app"])
+    else:
+        text = app_table(apps)
+    emit(dict(result, status="ok", source="leptron"), False, text or "The Android Library has no apps.")
     return EXIT_OK
+
+
+def runtime_names():
+    """{Steam tool ID: short version} of the Lepton Runtimes found."""
+    names = {}
+    for entry in discovery.discover()["runtimes"]:
+        tool_id = (entry.get("describe") or {}).get("tool_id") or entry.get("tool_id")
+        if tool_id:
+            names[tool_id] = str(entry.get("version") or tool_id).lstrip("v")
+    return names
+
+
+def app_version(stored):
+    if not stored:
+        return "-"
+    name = str(stored.get("version_name") or "").split("+")[0].split(" ")[0]
+    return "{} ({})".format(name, stored["version_code"]) if name else "code {}".format(stored["version_code"])
+
+
+def app_table(apps):
+    from leptron import application, transactions
+    from leptron.catalogue import safe_text
+    if not apps:
+        return ""
+    names = runtime_names()
+    try:
+        counts = application.steam_counts(transactions.selection())
+    except (transactions.Refusal, ValueError, OSError):
+        counts = None
+    rows = [("Name", "Package ID", "Version", "Lepton Runtime", "Steam")]
+    notes = []
+    for entry in apps:
+        chosen = entry.get("preferred_runtime") or {}
+        runtime_text = names.get(chosen.get("tool_id"), "missing: " + str(chosen.get("tool_id"))) \
+            if chosen.get("tool_id") else "not chosen"
+        count = (counts or {}).get(entry["package"], 0)
+        steam_text = "?" if counts is None else ("{} shortcut{}".format(count, "" if count == 1 else "s")
+                                                 if count else "-")
+        rows.append((safe_text(entry["name"] or entry["package"]), entry["package"], app_version(entry["stored"]),
+                     runtime_text, steam_text))
+        if entry["state"] != "ready":
+            notes.append("{}: {} ({})".format(entry["package"], entry["state"], entry.get("message") or
+                                             "see 'leptron info {}'".format(entry["package"])))
+        elif entry["candidate"]["state"] == "pending":
+            notes.append("{}: update to {} staged; it is installed when the app next starts.".format(
+                entry["package"], app_version(entry["candidate"])))
+    lines = ui.columns(rows)
+    if notes:
+        lines += [""] + notes
+    return "\n".join(lines)
+
+
+def app_info_text(entry):
+    from leptron import application, transactions
+    from leptron.catalogue import safe_text
+    package = entry["package"]
+    lines = ["{} ({})".format(safe_text(entry["name"] or package), package)]
+    stored = entry["stored"]
+    if stored:
+        lines.append("  Version:          {}".format(app_version(stored)))
+        checked = stored.get("signature_verifier")
+        lines.append("  Signature:        {}".format("checked with apksigner" if checked else "not checked"))
+    else:
+        lines.append("  State:            {}".format(entry["state"]))
+    android = entry.get("android_installation") or {}
+    records = android.get("records") or []
+    if android.get("state") != "recorded":
+        installed = "not yet (Android installs it when the app first starts)"
+    elif records and all(record.get("freshness") == "matches-stored-revision" for record in records):
+        installed = "yes, this version"
+    else:
+        installed = "an earlier version (updated when the app next starts)"
+    lines.append("  Installed:        {}".format(installed))
+    if entry["candidate"]["state"] == "pending":
+        lines.append("  Staged update:    {} (installed when the app next starts)".format(
+            app_version(entry["candidate"])))
+    chosen = entry.get("preferred_runtime") or {}
+    names = runtime_names()
+    lines.append("  Lepton Runtime:   {}".format(
+        names.get(chosen.get("tool_id"), "missing ({})".format(chosen.get("tool_id")))
+        if chosen.get("tool_id") else "not chosen ('leptron runtime use R --app {}')".format(package)))
+    try:
+        chosen_library = transactions.selection()
+    except (transactions.Refusal, ValueError, OSError):
+        chosen_library = None
+    if chosen_library:
+        profile = chosen_library[0] / "compatdata" / package
+        lines.append("  App Profile:      {}{}".format(profile, "" if profile.exists() else " (not created yet)"))
+        try:
+            found = application.steam_list(argparse.Namespace(app=package))["shortcuts"]
+            shown = ["\"{}\" ({})".format(row["name"], row["account"] or row["user"]) for row in found]
+            lines.append("  Steam shortcuts:  {}".format(", ".join(shown) if shown else
+                                                         "none ('leptron steam add {}')".format(package)))
+        except (transactions.Refusal, ValueError, OSError):
+            pass
+        try:
+            others = application.other_data(chosen_library, package)
+        except (transactions.Refusal, application.RuntimeFailure):
+            others = None
+        if others and others[1]:
+            lines.append("  Other data:")
+            lines += ["    " + application.other_text(row) for row in others[1]]
+            lines.append("    Delete it with 'leptron profile remove FOLDER', or everything with "
+                         "'leptron reset {} --all'.".format(package))
+    lines.append("  Shared folders:   {}".format(entry.get("shared_folders") or "none"))
+    return "\n".join(lines)
+
+
+def cmd_steam(args):
+    from leptron import application, catalogue, settings
+    try:
+        if args.steam_command == "add":
+            result = application.steam_add(args)
+        elif args.steam_command == "remove":
+            result = application.steam_remove(args)
+        else:
+            result = application.steam_list(args)
+    except application.RuntimeFailure as exc:
+        return finish(args, exc.outcome, None)
+    except catalogue.CatalogueError as exc:
+        return local_failure(args, "Steam shortcut not changed", exc.reason, exc, data=exc.details)
+    except (settings.SettingsError, ValueError, OSError) as exc:
+        return local_failure(args, "Steam shortcut not changed", "steam-files", exc)
+    emit(dict(result, status="ok", source="leptron"), args.json, steam_text(args, result))
+    return EXIT_OK
+
+
+def steam_text(args, result):
+    if args.steam_command == "add":
+        if result["state"] == "planned":
+            return "Would add \"{}\" to Steam for {}, using Lepton Runtime {}. Nothing was changed (--dry-run).".format(
+                result["name"], result["account"], result["runtime_version"] or result["runtime"])
+        lines = ["Added \"{}\" to Steam for {}, using Lepton Runtime {}.".format(
+            result["name"], result["account"], result["runtime_version"] or result["runtime"]),
+            "It shares its data with 'leptron run {}'. Start Steam; it is under Non-Steam games.".format(
+                result["package"])]
+        if result["reused_compatdata"]:
+            lines.append("Steam kept data from an earlier shortcut with this name; the app uses its own App Profile.")
+        return "\n".join(lines)
+    if args.steam_command == "remove":
+        if result["state"] == "unchanged":
+            return "{} has no Steam shortcut.".format(result["package"])
+        verb = "Would remove" if result["state"] == "planned" else "Removed"
+        return "\n".join(["{} \"{}\" (Steam account ID {})".format(verb, row["name"], row["user"])
+                          for row in result["removed"]] + ["The app and its data are kept."])
+    rows = [("Shortcut", "Package ID", "Steam account", "Lepton Runtime")]
+    for row in result["shortcuts"]:
+        rows.append((row["name"], row["package"], row["account"] or row["user"],
+                     row["runtime"] or ("{} (not installed)".format(row["tool"]) if row["tool"] else "none")))
+    lines = ui.columns(rows) if len(rows) > 1 else ["No Steam shortcuts for Library apps."]
+    if not result["complete"]:
+        lines.append("Some Steam accounts' shortcuts could not be read.")
+    return "\n".join(lines)
 
 
 def cmd_transaction(args):
@@ -708,32 +870,34 @@ def cmd_transaction(args):
     refused = {"failed", "damaged", "repair-required", "runtime-safety-deferred", "plan-changed",
                "library-disconnected", "library-replaced", "library-busy", "library-changed", "invalid-library"}
     incomplete = any(row["state"] in refused for row in result.get("apps", ()))
-    emit(dict(result, status="partial" if incomplete else "ok", source="leptron"), args.json, transaction_text(result))
+    emit(dict(result, status="partial" if incomplete else "ok", source="leptron"), args.json, transaction_text(result, args))
     return EXIT_REFUSED if incomplete else EXIT_OK
 
 
-def transaction_text(result):
+def transaction_text(result, args=None):
     from leptron.catalogue import safe_text
+    from leptron.transactions import STATE_TEXT
     lines = []
     for row in result.get("apps", [result]):
-        line = "{} — {}".format(row["package"], row["state"])
-        if row.get("signature_verification"):
-            line += " (signature {})".format(row["signature_verification"])
+        line = "{}: {}".format(row["package"], STATE_TEXT.get(row["state"], row["state"]))
+        if row.get("signature_verification") == "unverified" and row["state"] in ("stored", "staged"):
+            line += " (signature not checked)"
         lines.append(line)
-        if row.get("candidate"):
-            lines.append("  Candidate revision {}".format(safe_text(row["candidate"])))
-        if row.get("previous_revision"):
-            lines.append("  Previous Library revision {}. Android installation and User Data stay in place.".format(
-                safe_text(row["previous_revision"])))
         if row.get("message"):
             lines.append("  " + safe_text(row["message"]))
         for field, change in row.get("changes", {}).items():
-            lines.append("  {}: {} → {}".format(field, safe_text(change["from"]), safe_text(change["to"])))
+            lines.append("  {}: {} -> {}".format(field.replace("_", " "), safe_text(change["from"]),
+                                                 safe_text(change["to"])))
         if row.get("ambiguous_name"):
             change = row["ambiguous_name"]
-            lines.append("  Ambiguous name: {} → {} (requires --adopt-unresolved)".format(
+            lines.append("  Possible name: {} -> {} (add --adopt-unresolved to use it)".format(
                 safe_text(change["from"]), safe_text(change["to"])))
-    return "\n".join(lines + ["Plan " + result["plan"]])
+    if args is not None and getattr(args, "dry_run", False):
+        lines.append("Nothing was changed (--dry-run).")
+    elif result.get("state") == "stored" and args is not None and args.command == "install":
+        lines.append("Start it with 'leptron run {0}', or add it to Steam with 'leptron steam add {0}'.".format(
+            result["package"]))
+    return "\n".join(lines)
 
 
 def add_transaction_options(parser, action):
@@ -744,45 +908,225 @@ def add_transaction_options(parser, action):
     parser.set_defaults(handler=cmd_transaction, transaction=action)
 
 
+CONFIRMABLE = {("uninstall",), ("reset",), ("profile", "copy"), ("profile", "restore"), ("profile", "delete-backup"),
+               ("profile", "migrate"), ("profile", "backup"), ("profile", "remove"), ("profile", "adopt"),
+               ("profile", "clean"), ("library", "empty"), ("library", "remove"), ("runtime", "remove"),
+               ("storage",)}
+
+
+def topic(args):
+    sub = {"profile": "profile_command", "library": "library_command", "runtime": "runtime_command"}.get(args.command)
+    return (args.command, getattr(args, sub)) if sub else (args.command,)
+
+
+def digest_of(result):
+    if isinstance(result.get("digest"), str):
+        return result["digest"]
+    plan = result.get("plan")
+    if isinstance(plan, str):
+        return plan
+    if isinstance(plan, dict) and isinstance(plan.get("digest"), str):
+        return plan["digest"]
+    return None
+
+
+def summary_lines(result):
+    if result.get("summary"):
+        return list(result["summary"])
+    plan = result.get("plan")
+    if isinstance(plan, dict) and isinstance(plan.get("actions"), list):
+        # A Runtime reset plan: what is deleted, and what is kept.
+        lines = ["Delete permanently ({}):".format(ui.size(plan.get("bytes")))]
+        for item in plan["actions"]:
+            if item.get("type") == "delete":
+                lines.append("  {}{}".format(item.get("label") or item.get("path"),
+                                             " ({})".format(ui.size(item["bytes"])) if item.get("bytes") else ""))
+        for item in plan.get("kept") or []:
+            lines.append("  Kept: {} ({})".format(item.get("path"), item.get("reason")))
+        return lines
+    if isinstance(plan, dict):
+        return ui.render(plan)
+    return ui.render({key: value for key, value in result.items() if key not in ("state", "plan")} or result)
+
+
+def run_confirmed(args, operation):
+    """Preview, ask (or take --yes), then apply exactly what was previewed
+    (decisions D1 and 2e.7 §3.2). --yes --expect DIGEST still works."""
+    from leptron import application
+    if getattr(args, "dry_run", False) or (getattr(args, "yes", False) and getattr(args, "expect", None)):
+        return operation()
+    wanted = getattr(args, "yes", False)
+    args.yes, args.expect = False, None
+    try:
+        preview = operation()
+    except application.RuntimeFailure as exc:
+        if exc.outcome.get("status") != "confirmation-required" or not isinstance(exc.outcome.get("result"), dict):
+            raise
+        preview = dict(exc.outcome["result"], status="ok", state="planned")
+    digest = digest_of(preview)
+    plan = preview.get("plan")
+    blocked = isinstance(plan, dict) and plan.get("blockers")
+    if digest is None or blocked or preview.get("state") == "unchanged" or preview.get("entries") == []:
+        return preview
+    if not wanted:
+        if not ui.interactive(args):
+            return dict(preview, state="planned", confirm="Nothing was changed. Run the command again with --yes "
+                        "to do this.")
+        ui.say("\n".join(summary_lines(preview)))
+        if not ui.ask("Continue?"):
+            return dict(preview, state="cancelled")
+    args.yes, args.expect = True, digest
+    return operation()
+
+
+def application_text(args, result):
+    """Readable text for an application command's result."""
+    state = result.get("state")
+    if state == "planned" and result.get("confirm"):
+        return "\n".join(summary_lines(result) + [result["confirm"]])
+    if state == "cancelled":
+        return "Nothing was changed."
+    if getattr(args, "dry_run", False) and digest_of(result):
+        return "\n".join(summary_lines(result) + ["Nothing was changed (--dry-run)."])
+    command = args.command
+    if command == "runtime" and args.runtime_command == "use":
+        chosen = result.get("preferred_runtime")
+        if not chosen:
+            return "{} has no preferred Lepton Runtime now: Leptron asks when it starts.".format(result["package"])
+        return "{} will use Lepton Runtime {}.".format(result.get("name") or result["package"],
+                                                      str(result.get("version") or chosen.get("tool_id")).lstrip("v"))
+    if command == "uninstall":
+        name = result.get("package")
+        if args.delete_data:
+            return "{} is uninstalled and its data deleted.".format(name)
+        return "{} is uninstalled. Its data was kept: it comes back if you install the app again.".format(name)
+    if command == "reset":
+        if state == "unchanged":
+            return "\n".join(result.get("summary") or ["Nothing to reset."])
+        return "{}'s data was deleted. It starts afresh next time.".format(result.get("package") or args.app)
+    if command == "profile" and args.profile_command == "remove":
+        profile = result.get("profile")
+        return "Deleted {}.".format(profile["path"] if isinstance(profile, dict) else args.app)
+    if command == "profile" and args.profile_command == "list":
+        return profile_list_text(result)
+    if command == "config":
+        return config_text(result)
+    if command == "stop":
+        stopped = result.get("stopped") or []
+        return "Stopped {}.".format(", ".join(stopped)) if stopped else "Nothing was running."
+    if command == "session" and args.session_command == "list":
+        rows = [("Session", "State", "App Profile")] + [
+            (str(row.get("name") or row.get("id")), str(row.get("state") or "?"), str(row.get("data") or "-"))
+            for row in result.get("sessions", [])]
+        return "\n".join(ui.columns(rows)) if len(rows) > 1 else "No Lepton sessions."
+    if command == "storage" and not (args.previous or args.base):
+        return storage_text(result)
+    lines = ui.render({key: value for key, value in result.items() if key not in ("state",)})
+    if state == "applied":
+        lines = ["Done."] + [line for line in lines if line.startswith(("Messages", "  - "))]
+    return "\n".join(lines) or "Done."
+
+
+def profile_list_text(result):
+    rows = [("Package ID", "Kind", "State", "Size", "Folder")]
+    for item in result.get("profiles", []):
+        rows.append((item.get("package") or "?", item.get("kind") or "?",
+                     str(item.get("state") or ("present" if item.get("exists", True) else "gone")),
+                     ui.size(item["size"]) if item.get("size") else "-", item.get("profile") or item.get("path") or "?"))
+    if len(rows) == 1:
+        return "No App Profiles."
+    lines = ui.columns(rows)
+    if any(item.get("kind") == "other" for item in result.get("profiles", [])):
+        lines += ["", "Other data: delete it with 'leptron profile remove FOLDER'."]
+    return "\n".join(lines)
+
+
+def config_text(result):
+    shares = (result.get("shared_folders") or {}).get("custom") or []
+    if "defaults" in result:
+        return "Suggested shared folders: " + ", ".join(result["defaults"])
+    lines = ["{}: {} shared folder{}".format(result.get("package"), len(shares) or "no",
+                                             "" if len(shares) == 1 else "s")]
+    for share in shares:
+        lines.append("  {} -> {} ({})".format(share["name"], share["path"],
+                                             "read-only" if share.get("read_only", True) else "writable"))
+    chosen = result.get("preferred_runtime")
+    if isinstance(chosen, dict):
+        lines.append("Lepton Runtime: {}".format(chosen.get("tool_id") or chosen.get("path")))
+    return "\n".join(lines)
+
+
+def storage_text(result):
+    totals = {}
+    for item in result.get("items", []):
+        totals[item["kind"]] = totals.get(item["kind"], 0) + (item.get("bytes") or 0)
+    names = {"apk": "Stored APKs", "obb": "OBB files", "profile": "App Profiles", "base": "Android Bases",
+             "backup": "Backups", "candidate": "Staged updates", "previous": "Previous APKs",
+             "runtime": "Lepton Runtimes", "previous-runtime": "Previous Runtime copies",
+             "library-metadata": "Library records"}
+    rows = [("What", "Size")] + [(names.get(kind, kind), ui.size(size)) for kind, size in sorted(totals.items())]
+    lines = ["Android Library: {}".format(result.get("library"))] + ui.columns(rows)
+    lines.append("Total: {}".format(ui.size(result.get("allocated_bytes"))))
+    free = (result.get("filesystem") or {}).get("free")
+    if free is not None:
+        lines.append("Free space: {}".format(ui.size(free)))
+    return "\n".join(lines)
+
+
 def cmd_application(args):
     from leptron import application, catalogue, settings
     try:
         if args.command in ("run", "update"):
             return application.launch(args, apply=args.command == "update")
-        if args.command == "runtime":
-            result = application.remove_runtime(args) if args.runtime_command == "remove" else application.set_runtime(args)
-        elif args.command == "config":
-            result = application.sharing(args)
-        elif args.command == "storage":
-            from leptron import storage
-            if args.previous or args.base:
-                if args.storage_command != "free":
-                    raise catalogue.CatalogueError("invalid-options", "Use 'storage free' to preview a selected item.")
-                result = application.free_previous(args) if args.previous else application.free_base(args)
-            else:
-                result = storage.report(args.storage_command == "free")
-        elif args.command == "library":
-            result = (application.remove_library(args) if args.library_command == "remove"
-                      else application.batch_cleanup(args, "uninstall"))
-        elif args.command == "profile" and args.profile_command == "clean":
-            result = application.batch_cleanup(args, "remove")
-        elif args.command == "uninstall" or args.command == "profile" and (
-                args.profile_command in ("remove", "adopt") or
-                args.profile_command == "restore" and args.target_app):
-            result = application.retention(args)
-        elif args.command in ("profile", "reset"):
-            result = application.profiles(args)
+        if topic(args) in CONFIRMABLE:
+            result = run_confirmed(args, lambda: application_operation(args))
         else:
-            result = application.sessions(args)
+            result = application_operation(args)
     except application.RuntimeFailure as exc:
         return finish(args, exc.outcome, None)
     except catalogue.CatalogueError as exc:
         return local_failure(args, "Library operation refused", exc.reason, exc, data=exc.details)
     except (settings.SettingsError, ValueError, OSError) as exc:
         return local_failure(args, "Library operation failed", "library-app", exc)
-    emit(dict(result, status="ok", source="leptron"), args.json,
-         json.dumps(result, indent=2, ensure_ascii=True))
+    emit(dict(result, status="ok", source="leptron"), args.json, application_text(args, result))
     return EXIT_OK
+
+
+def application_operation(args):
+    from leptron import application, catalogue
+    if args.command == "runtime":
+        result = application.remove_runtime(args) if args.runtime_command == "remove" else application.set_runtime(args)
+    elif args.command == "config":
+        result = application.sharing(args)
+    elif args.command == "storage":
+        from leptron import storage
+        if args.previous or args.base:
+            if args.storage_command != "free":
+                raise catalogue.CatalogueError("invalid-options", "Use 'storage free' to preview a selected item.")
+            result = application.free_previous(args) if args.previous else application.free_base(args)
+        else:
+            result = storage.report(args.storage_command == "free")
+    elif args.command == "library":
+        result = (application.remove_library(args) if args.library_command == "remove"
+                  else application.batch_cleanup(args, "uninstall"))
+    elif args.command == "profile" and args.profile_command == "clean":
+        result = application.batch_cleanup(args, "remove")
+    elif args.command == "uninstall":
+        result = application.uninstall(args)
+    elif args.command == "profile" and args.profile_command == "remove":
+        result = application.remove_profile(args)
+    elif args.command == "reset" and args.all:
+        result = application.reset_all(args)
+    elif args.command == "profile" and (
+            args.profile_command == "adopt" or args.profile_command == "restore" and args.target_app):
+        result = application.retention(args)
+    elif args.command in ("profile", "reset"):
+        result = application.profiles(args)
+        if args.command == "profile" and args.profile_command == "list":
+            result = application.with_other_data(args, result)
+    else:
+        result = application.sessions(args)
+    return result
 
 
 def cmd_help(args):
@@ -936,6 +1280,7 @@ def build_parser():
     apps.add_argument("--long", action="store_true", help="show detailed records and check the stored APK digests")
     info = commands.add_parser("info", help="show one Library app, its stored APK and recorded Android installation")
     info.add_argument("app", metavar="APP", help="exact package ID or unambiguous application name")
+    info.add_argument("--long", action="store_true", help="show the detailed records")
     for command, name in ((apps, "list"), (info, "info")):
         add_json(command)
         command.set_defaults(handler=cmd_catalogue)
@@ -1008,6 +1353,8 @@ def build_parser():
         sub = actions.add_parser(action) if action != "reset" else commands.add_parser("reset", help="reset App Profile User Data")
         if action == "reset":
             sub.set_defaults(profile_command="reset")
+            sub.add_argument("--all", action="store_true",
+                             help="also delete the app's other data (old Steam or 'leptron run' data)")
         if action in ("restore", "delete-backup"):
             sub.add_argument("backup", metavar="BACKUP")
             if action == "restore":
@@ -1067,10 +1414,37 @@ def build_parser():
     storage.set_defaults(handler=cmd_application)
     parsers[("storage",)] = storage
 
+    steam_group = commands.add_parser("steam", help="add, remove and list Steam shortcuts for Library apps")
+    parsers[("steam",)] = steam_group
+    steam_commands = steam_group.add_subparsers(dest="steam_command", metavar="COMMAND", parser_class=Parser)
+    steam_commands.required = True
+    adding = steam_commands.add_parser("add", help="add a Steam shortcut for a Library app (Steam must be closed)")
+    adding.add_argument("app", metavar="APP")
+    adding.add_argument("--name", help="the name shown in Steam (default: the app's name)")
+    adding.add_argument("--runtime", metavar="R", help="the Lepton Runtime (default: the app's own)")
+    adding.add_argument("--steam-account", metavar="ACCOUNT", help="Steam account ID or name, when there are several")
+    adding.add_argument("--dry-run", action="store_true", help="check everything; change nothing")
+    removing_steam = steam_commands.add_parser("remove", help="remove an app's Steam shortcuts (Steam must be closed)")
+    removing_steam.add_argument("app", metavar="APP")
+    removing_steam.add_argument("--dry-run", action="store_true", help="show what would be removed")
+    listing_steam = steam_commands.add_parser("list", help="list the Steam shortcuts of Library apps")
+    listing_steam.add_argument("app", metavar="APP", nargs="?")
+    for name, sub in (("add", adding), ("remove", removing_steam), ("list", listing_steam)):
+        add_json(sub)
+        sub.set_defaults(handler=cmd_steam)
+        parsers[("steam", name)] = sub
+
     version = commands.add_parser("version", help="print Leptron's version")
     add_json(version)
     version.set_defaults(handler=cmd_version)
     parsers[("version",)] = version
+
+    completing = commands.add_parser("completion", help="print a shell completion script (bash, zsh or fish)",
+                                     description="Print a completion script. Leptron's installer installs these "
+                                                 "for you; to load one by hand: source <(leptron completion bash)")
+    completing.add_argument("shell", choices=completion.SHELLS)
+    completing.set_defaults(handler=cmd_completion)
+    parsers[("completion",)] = completing
 
     helper = commands.add_parser("help", help="show help for a command")
     helper.add_argument("topic", nargs="*", metavar="COMMAND")
@@ -1079,8 +1453,49 @@ def build_parser():
     return parser
 
 
+# Old command names (2c.1 §4): not aliases. For one release each prints its
+# replacement and exits 2.
+OLD_NAMES = {
+    "apply": "leptron update APP --now",
+    "discard": "leptron update APP --cancel",
+    "restore-apk": "leptron update APP --restore-apk",
+    "recover": "leptron library repair APP",
+    "add-to-steam": "leptron steam add APP",
+    "remove-from-steam": "leptron steam remove APP",
+    "shortcuts": "leptron steam list / leptron steam remove APP",
+    "add-to-menu": "a desktop menu command (not in this version of Leptron)",
+    "remove-from-menu": "a desktop menu command (not in this version of Leptron)",
+    "profiles": "leptron profile ... (for example leptron profile copy, leptron reset APP)",
+    "migrate": "leptron profile migrate APP --runtime R",
+    "retained": "leptron profile list --kept / leptron profile restore / leptron profile remove",
+    "init": "leptron library create [PATH] / leptron library use PATH",
+    "forget": "leptron library disconnect",
+    "tools": "leptron runtime ...",
+    "containers": "leptron session ... / leptron stop",
+}
+
+
+def old_name(words):
+    """The replacement text when the command word is an old name, else None."""
+    command = next((word for word in words if not word.startswith("-")), None)
+    return OLD_NAMES.get(command) and (command, OLD_NAMES[command])
+
+
+def cmd_completion(args):
+    sys.stdout.write(completion.script(args.shell))
+    return EXIT_OK
+
+
 def main(argv=None):
     parser = build_parser()
+    words = sys.argv[1:] if argv is None else list(argv)
+    if words[:1] == ["__complete"]:
+        # Hidden: called by the completion scripts.
+        return completion.complete(parser, words[1:])
+    old = old_name(words)
+    if old:
+        sys.stderr.write("leptron: '{}' is now '{}'. Run 'leptron help' for every command.\n".format(*old))
+        return EXIT_USAGE
     args = parser.parse_args(argv)
     if args.version:
         return cmd_version(args)

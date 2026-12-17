@@ -27,7 +27,9 @@ migration, recovery or other App Profile safety logic itself.
 
 It can add APKs to the Library, stage updates, manage file transactions and
 refresh display metadata. Lepton installs the APK into Android at launch.
-Steam Shortcuts and desktop integration follow in later development phases.
+It starts Library apps (`leptron run`), adds them to Steam (`leptron steam
+add`), and deletes older app data that blocks a start (`leptron reset APP
+--all`). Desktop menu entries and artwork follow in a later phase.
 
 ## Requirements
 
@@ -56,6 +58,11 @@ leptron runtime check ~/.local/share/lepton/compatibilitytools.d/TOOL_ID
 leptron runtime available
 leptron runtime install 0.5.0
 leptron runtime use 0.5.0 --new-apps
+leptron library use ~/Android_Library
+leptron install GAME.apk
+leptron list
+leptron run com.example.game
+leptron steam add com.example.game
 ```
 
 Every command takes `--json` and then prints one JSON object. Exit codes:

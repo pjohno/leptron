@@ -3,6 +3,22 @@
 Leptron uses semantic versioning. Builds before the first release are
 `0.1.0-dev.N`.
 
+## 0.1.0-dev.11 (unreleased)
+
+- Shell completion for bash, zsh and fish, installed by the installer
+  (`leptron completion SHELL` prints it).
+- `list` is a table; `info` explains one app in plain words. Plan digests and
+  JSON appear only with `--json`.
+- Commands that change something show their plan and ask in a terminal;
+  `--yes` alone confirms. An unverified signature is explained and asked about.
+- `run` chooses or asks for a Lepton Runtime when the app has none, and saves
+  it. Runtimes can be named by their short version, such as `dev.41`.
+- `steam add|remove|list` manage Steam shortcuts for Library apps.
+- `profile remove PATH`, `reset APP --all` and `uninstall APP --delete-data`
+  delete an app's older data outside its App Profile (Lepton Runtime
+  interface 1.4). Uninstalling no longer stops at unused older data.
+- Old command names print their replacement.
+
 ## 0.1.0-dev.5 (unreleased)
 
 - Launch and apply Library revisions through Lepton Runtime interface 1.3.

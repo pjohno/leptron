@@ -426,7 +426,9 @@ def matches(entry, wanted):
     version = str(entry["version"] or "")
     return (wanted == entry["tool_id"] or wanted_folded == str(entry["display_name"] or "").casefold()
             or wanted == version or (version.startswith("v") and wanted == version[1:])
-            or wanted_folded == "lepton " + version.lstrip("v").casefold())
+            or wanted_folded == "lepton " + version.lstrip("v").casefold()
+            # A short name: the part after the release, e.g. dev.40 for v0.5.0-dev.40.
+            or bool(wanted) and version.casefold().endswith("-" + wanted_folded))
 
 
 def choose(wanted, found):

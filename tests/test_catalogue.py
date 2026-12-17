@@ -29,7 +29,8 @@ class Catalogue(HomeTestCase):
         self.assertEqual(detail["candidate"]["state"], "none")
         self.assertEqual(detail["android_installation"]["state"], "unknown")
         self.assertEqual(detail["display_metadata"]["name"]["state"], "unknown")
-        self.assertIn("Android installation unknown", self.leptron("info", directory.name, check=0)[1])
+        self.assertIn("Installed:        not yet", self.leptron("info", directory.name, check=0)[1])
+        self.assertIn("Android installation unknown", self.leptron("info", directory.name, "--long", check=0)[1])
         self.assertEqual(inventory(self.work), before)
 
     def test_candidate_receipts_and_display_evidence_are_independent(self):

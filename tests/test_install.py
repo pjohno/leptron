@@ -119,10 +119,19 @@ class FreshInstall(Installer):
         self.assertIn("is installed in", out)
         after = inventory(self.home)
         added = set(after) - set(before)
-        allowed_dirs = {".local", ".local/share", ".local/bin"}
+        allowed_dirs = {".local", ".local/share", ".local/bin", ".local/share/bash-completion",
+                        ".local/share/bash-completion/completions", ".local/share/zsh",
+                        ".local/share/zsh/site-functions", ".config", ".config/fish", ".config/fish/completions"}
+        completions = {".local/share/bash-completion/completions/leptron", ".local/share/zsh/site-functions/_leptron",
+                       ".config/fish/completions/leptron.fish"}
         for path in added:
-            self.assertTrue(path.startswith(".local/share/leptron") or path in allowed_dirs | {".local/bin/leptron"},
-                            path)
+            self.assertTrue(path.startswith(".local/share/leptron") or path in allowed_dirs | completions
+                            | {".local/bin/leptron"}, path)
+        self.assertTrue(completions <= added)
+        for path in completions:
+            text = (self.home / path).read_text()
+            self.assertIn("LEPTRON_COMPLETION=1", text)
+            self.assertIn("leptron __complete", text)
         self.assertEqual(self.installed_version(), V1)
         self.assertEqual(self.current(), "versions/" + V1)
         self.assertEqual(os.readlink(str(self.command)), "../share/leptron/current/bin/leptron")
@@ -408,6 +417,23 @@ class Uninstall(Installer):
         self.assertEqual(code, 0, out)
         self.assertEqual(inventory(self.home), before)
 
+    def test_completion_files_of_others_are_kept(self):
+        bash = self.home / ".local/share/bash-completion/completions/leptron"
+        fish = self.home / ".config/fish/completions/leptron.fish"
+        bash.parent.mkdir(parents=True)
+        bash.write_text("# someone else's\n")
+        fish.parent.mkdir(parents=True)
+        fish.write_text("# LEPTRON_COMPLETION=1\n# the Lepton Runtime's older copy\n")
+        out = self.install()
+        self.assertIn("{} was left as it is".format(bash), out)
+        self.assertEqual(bash.read_text(), "# someone else's\n")
+        self.assertIn("leptron __complete", fish.read_text())
+        self.install("--uninstall")
+        self.assertEqual(bash.read_text(), "# someone else's\n")
+        self.assertFalse(fish.exists())
+        self.assertTrue(fish.parent.is_dir())
+        self.assertFalse((self.home / ".local/share/zsh").exists())
+
     def test_uninstall_keeps_settings_without_purge(self):
         self.install()
         settings = self.home / ".config/leptron/settings.json"
@@ -456,10 +482,11 @@ class Purge(Installer):
         (self.home / ".steam").mkdir()
 
     def others(self):
+        # Leptron's own folders, and the completion folders its installer made.
         return {k: v for k, v in inventory(self.home).items()
                 if not any(k == p or k.startswith(p + "/") for p in
                            (".config/leptron", ".local/share/leptron", ".local/state/leptron", ".cache/leptron",
-                            ".local/bin/leptron"))}
+                            ".local/bin/leptron", ".config/fish", ".local/share/bash-completion", ".local/share/zsh"))}
 
     def test_purge_needs_confirmation(self):
         self.install()
@@ -640,7 +667,8 @@ class Purge(Installer):
         preview = call("update", changed, "--dry-run")
         self.assertTrue(preview["same_version_replacement"])
         args = ("update", changed, "--replace-same-version", "--accept-unverified", "--yes")
-        self.assertEqual(call(*args, check=3)["reason"], "confirmation-required")
+        # Decision 2e.7 D1: --yes alone confirms; without it a script is refused.
+        self.assertEqual(call(*args[:-1], check=3)["reason"], "confirmation-required")
         self.assertEqual(call(*args, "--expect", preview["plan"])["state"], "staged")
         self.assertEqual(apk_path.read_bytes(), base.read_bytes())
         cancellation = call("update", package, "--cancel", "--dry-run")
@@ -699,7 +727,7 @@ class Purge(Installer):
         options = ("library", "refresh-metadata", "--all", "--adopt-unresolved", "--locale", "fr-CA")
         preview = call(*options, "--dry-run")
         self.assertEqual(set(preview["apps"][0]["changes"]), {"name", "version_name"})
-        self.assertEqual(call(*options, "--yes", check=3)["reason"], "confirmation-required")
+        self.assertEqual(call(*options, check=3)["reason"], "confirmation-required")
         self.assertEqual(call(*options, "--yes", "--expect", preview["plan"])["apps"][0]["state"], "refreshed")
         self.assertEqual(call(*options, "--dry-run")["apps"][0]["state"], "unchanged")
         result = call("info", package)["app"]

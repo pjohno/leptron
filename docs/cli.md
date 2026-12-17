@@ -14,9 +14,13 @@ leptron runtime update [R] [--steam | --standalone] [--yes] [--accept-unsigned] 
 leptron runtime use [R --new-apps | --default --new-apps] [--json]
 leptron version [--json]          # also: leptron --version
 leptron help [COMMAND ...]        # also: leptron COMMAND --help
+leptron completion bash|zsh|fish
 ```
 
-**R** names a Lepton Runtime by its version (`0.5.0` or `v0.5.0`), its name
+The Library, app, Steam and App Profile commands are described below.
+
+**R** names a Lepton Runtime by its version (`0.5.0` or `v0.5.0`), the part
+of a prerelease version after the dash (`dev.41` for `0.5.0-dev.41`), its name
 (`Lepton 0.5.0`), its Steam tool ID, or its folder (anything with a `/`). A
 name that fits more than one Runtime is refused (`ambiguous`) with the
 candidates; one that fits none is refused (`unknown-runtime`).
@@ -69,6 +73,40 @@ candidates; one that fits none is refused (`unknown-runtime`).
 - `status` also shows the Lepton Runtime for new apps, or that Leptron asks each time.
 - `--json` may come before or after the command.
 
+## Everyday use
+
+- **Completion.** Leptron's installer installs completion for bash, zsh and
+  fish: commands, options, package IDs, Lepton Runtimes, Steam accounts,
+  folders and APK files. It works in a new shell. Bash needs the
+  bash-completion package; zsh needs
+  `fpath=("${XDG_DATA_HOME:-$HOME/.local/share}/zsh/site-functions" $fpath)`
+  before `compinit` in `~/.zshrc`. Without the installer, load it by hand:
+  `source <(leptron completion bash)`. A completion file that is not
+  Leptron's is never replaced.
+- **Confirming.** A command that changes or deletes something shows what it
+  will do. In a terminal it asks; `--yes` answers yes. In a script (or with
+  `--json`) it changes nothing without `--yes`. `--yes --expect DIGEST`
+  still applies only the exact plan reviewed earlier.
+- **Choosing a Lepton Runtime.** `run` (and `steam add`) use the app's own
+  Lepton Runtime. When it has none, the only usable Runtime is chosen, or
+  Leptron asks which one, and the choice is saved for the app (change it with
+  `runtime use R --app APP`).
+- **Steam.** `steam add APP [--name NAME] [--runtime R] [--steam-account
+  ACCOUNT] [--dry-run]` adds a Steam shortcut that starts the app with its
+  Lepton Runtime and its one App Profile, the same data `leptron run` uses.
+  `steam remove APP` removes the app's shortcuts from every account, and
+  `steam list [APP]` lists them. Steam must be closed while Leptron changes its
+  files; Leptron keeps a `.leptron-backup` copy of each file it changes.
+- **Older data.** An app can have data outside its App Profile: the data of
+  an older Steam shortcut, or of `leptron run` before v0.5.0. `info APP` and
+  `profile list` show it. `profile remove PATH` deletes one such folder;
+  `reset APP --all` deletes the App Profile's User Data and all the app's
+  other data, so the next start begins afresh; `uninstall APP --delete-data`
+  includes it. Data in use by a running app is never deleted. These need a
+  Lepton Runtime with interface 1.4.
+- **Old command names** print their replacement and exit 2, for example
+  `'add-to-steam' is now 'leptron steam add APP'`.
+
 ## Android Library and APK inspection
 
 - `leptron library [--json]` lists the selected Library and known candidates.
@@ -96,15 +134,17 @@ candidates; one that fits none is refused (`unknown-runtime`).
 
 ## Application catalogue
 
-- `leptron list [--long] [--json]` reads the selected Library. Stored apps,
-  candidate updates and last recorded Android installations are shown
-  separately. A receipt describes a recorded revision and time. It does
-  not report live Android state. Plain listing checks metadata and files;
-  `--long` also checks APK bytes against the stored hashes.
-- `leptron info APP [--json]` checks the stored APK and any candidate. Use
-  an exact package ID or an unambiguous application name. It reports
-  display metadata provenance where the record establishes it. An
-  unrecorded provenance remains unknown.
+- `leptron list [--long] [--json]` shows a table of the selected Library's
+  apps: name, package ID, version, Lepton Runtime and Steam shortcuts, then a
+  note for anything that needs attention. Without a terminal the columns are
+  separated by tabs. `--long` shows the detailed records instead (stored
+  revisions, staged updates and recorded Android installations) and also
+  checks APK bytes against the stored hashes.
+- `leptron info APP [--long] [--json]` shows one app: its version, signature
+  check, whether Android has installed it, its Lepton Runtime, App Profile,
+  Steam shortcuts, any other data and Shared Folders. It checks the stored
+  APK and any candidate. Use an exact package ID or an unambiguous
+  application name. `--long` shows the detailed records.
 - Disconnected or replaced Libraries are reported directly. Interrupted
   transactions are shown as repair-required. Neither catalogue command
   repairs files or accesses Steam, Android or a Runtime.
@@ -115,7 +155,9 @@ candidates; one that fits none is refused (`unknown-runtime`).
   to the selected Library. Lepton installs it into Android at first launch.
   `update FILE` prepares a candidate and keeps the active Library APK.
 - Installation and updates report verified, unverified or failed host signatures.
-  Unverified manual inputs require `--accept-unverified` separately. An update
+  A signature is unverified when `apksigner` is not installed. In a terminal
+  Leptron explains this and asks; otherwise an unverified input needs
+  `--accept-unverified` (`--yes` does not accept it). An update
   cannot bypass an established signer. Failed verification and unproven
   signer changes are refused.
 - `update APP --cancel` cancels a candidate. `update APP --restore-apk`
@@ -130,8 +172,8 @@ candidates; one that fits none is refused (`unknown-runtime`).
   unknown provenance. The preview shows the exact proposed changes and
   keeps known custom names. It updates display metadata without reinstalling.
 - Use `--dry-run` to review a plan. For actions that require confirmation,
-  apply the reviewed plan with `--yes --expect PLAN` or confirm the plan in
-  an interactive terminal. Use `--replace-same-version` as a separate
+  confirm in a terminal, give `--yes`, or apply a reviewed plan with
+  `--yes --expect PLAN`. Use `--replace-same-version` as a separate
   opt-in for different bytes with the same version. A changed plan is refused.
   Bulk results identify individual successes and refusals.
 
@@ -209,9 +251,9 @@ Use `leptron config share APP NAME PATH` to make an explicit read-only
 share. Add `--writable` to permit writes. Listing `config share --defaults`
 does not enable any folder.
 
-For destructive operations, preview first, then repeat with
-`--yes --expect DIGEST`. Use the `digest` or `plan` returned by the
-preview. Longer Runtime operations can require Podman, the original Android
+Destructive operations show their plan and ask, or take `--yes`. A script
+can preview first and then apply exactly that plan with `--yes --expect
+DIGEST`, using the `digest` or `plan` the preview returned. Longer Runtime operations can require Podman, the original Android
 Base or an idle profile. No operation stops a running app on your behalf.
 
 - `profile backup APP`, `profile backups [APP]`, `profile restore BACKUP`

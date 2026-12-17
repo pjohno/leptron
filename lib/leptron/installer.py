@@ -13,9 +13,15 @@ Layout (XDG_DATA_HOME, default ~/.local/share):
   leptron/previous            -> the version before, for --rollback
   leptron/command.json        what --take-over-command replaced, for uninstall
   ~/.local/bin/leptron        -> ../share/leptron/current/bin/leptron
+  shell completion            bash-completion/completions/leptron and
+                              zsh/site-functions/_leptron (XDG_DATA_HOME),
+                              fish/completions/leptron.fish (XDG_CONFIG_HOME)
 
 Rules:
-- Nothing outside these paths is written. Lepton Runtimes, Android Libraries,
+- Nothing outside these paths is written. Shell startup files are never
+  changed. A completion file is written only when absent or marked
+  LEPTRON_COMPLETION=1 (Leptron's, or the Lepton Runtime's older leptron's,
+  which works the same way); a link or anyone else's file is left alone. Lepton Runtimes, Android Libraries,
   profiles and Steam are never touched.
 - An existing command is never replaced silently: ~/.local/bin/leptron is
   created when absent, or replaced when it is already Leptron's. A Lepton
@@ -288,6 +294,104 @@ def command_state(layout):
     return "other-link", target
 
 
+COMPLETION_MARK = b"LEPTRON_COMPLETION=1"
+COMPLETION_FILES = (("leptron.bash", "XDG_DATA_HOME", ".local/share", "bash-completion/completions/leptron"),
+                    ("_leptron", "XDG_DATA_HOME", ".local/share", "zsh/site-functions/_leptron"),
+                    ("leptron.fish", "XDG_CONFIG_HOME", ".config", "fish/completions/leptron.fish"))
+
+
+def completion_targets():
+    return [(name, os.path.join(xdg(variable, default), relative))
+            for name, variable, default, relative in COMPLETION_FILES]
+
+
+def completion_owned(path):
+    """True for a regular file that carries Leptron's completion mark."""
+    if os.path.islink(path) or not os.path.isfile(path):
+        return False
+    try:
+        with open(path, "rb") as handle:
+            return COMPLETION_MARK in handle.read(1 << 16)
+    except OSError:
+        return False
+
+
+def completion_record(layout):
+    return os.path.join(layout.root, "completion.json")
+
+
+def make_folders(folder, created):
+    """os.makedirs, noting in CREATED each folder made, outermost first."""
+    missing = []
+    while folder and not os.path.lexists(folder):
+        missing.append(folder)
+        folder = os.path.dirname(folder)
+    for path in reversed(missing):
+        os.mkdir(path)
+        created.append(path)
+
+
+def install_completions(layout):
+    """Write the shell completion files; never fails the installation.
+    Returns the paths left alone because they are someone else's."""
+    source = os.path.join(layout.current, "lib", "leptron", "completions")
+    skipped = []
+    created = []
+    try:
+        with open(completion_record(layout), encoding="utf-8") as handle:
+            created = [path for path in json.load(handle).get("created_folders", []) if isinstance(path, str)]
+    except (OSError, ValueError, AttributeError):
+        pass
+    for name, target in completion_targets():
+        path = os.path.join(source, name)
+        try:
+            with open(path, "rb") as handle:
+                data = handle.read()
+            if COMPLETION_MARK not in data:
+                continue
+            if os.path.lexists(target) and not completion_owned(target):
+                skipped.append(target)
+                continue
+            make_folders(os.path.dirname(target), created)
+            temporary = target + ".new-{}".format(os.getpid())
+            with open(temporary, "wb") as handle:
+                handle.write(data)
+            os.chmod(temporary, 0o644)
+            os.replace(temporary, target)
+        except OSError as error:
+            say("Shell completion was not installed in {}: {}".format(target, error.strerror or error))
+    try:
+        write_json(completion_record(layout), {"created_folders": created})
+    except OSError:
+        pass
+    return skipped
+
+
+def remove_completions(layout):
+    """Remove Leptron's completion files, and the folders the installer made
+    for them when they are empty."""
+    for _, target in completion_targets():
+        if completion_owned(target):
+            try:
+                os.unlink(target)
+            except OSError:
+                pass
+    record = completion_record(layout)
+    try:
+        with open(record, encoding="utf-8") as handle:
+            created = json.load(handle).get("created_folders", [])
+    except (OSError, ValueError, AttributeError):
+        created = []
+    for folder in reversed(created):
+        if isinstance(folder, str) and os.path.isdir(folder) and not os.path.islink(folder):
+            try:
+                os.rmdir(folder)
+            except OSError:
+                pass
+    if os.path.isfile(record):
+        os.unlink(record)
+
+
 def command_target(layout):
     return os.path.relpath(os.path.join(layout.current, "bin", "leptron"), os.path.dirname(layout.command))
 
@@ -413,6 +517,7 @@ def install(layout, archive, take_over, reinstall, script):
             else:
                 os.unlink(layout.current)
             raise
+    skipped = install_completions(layout)
     say("Leptron {} is installed in {}.".format(VERSION, target))
     if previous_version and previous_version != VERSION:
         say("The previous version, {}, is kept: 'install.sh --rollback' returns to it.".format(previous_version))
@@ -428,6 +533,10 @@ def install(layout, archive, take_over, reinstall, script):
         say("Run Leptron as {}".format(os.path.join(layout.current, "bin", "leptron")))
         if state in ("lepton-runtime", "dangling"):
             say("To make 'leptron' start this Leptron, run the installer again with --take-over-command.")
+    say("Shell completion for bash, zsh and fish is installed; it works in new shells. "
+        "See 'leptron completion --help'.")
+    for path in skipped:
+        say("  {} was left as it is: it is not Leptron's.".format(path))
     return EXIT_OK
 
 
@@ -545,6 +654,11 @@ def uninstall(layout, purge, assume_yes):
             remove_tree(layout.versions)
         if os.path.isfile(layout.command_record):
             os.unlink(layout.command_record)
+        if not restored:
+            # A restored Lepton Runtime leptron command uses the same completion files.
+            remove_completions(layout)
+        elif os.path.isfile(completion_record(layout)):
+            os.unlink(completion_record(layout))
     if os.path.isfile(layout.lock):
         os.unlink(layout.lock)
     if purge:

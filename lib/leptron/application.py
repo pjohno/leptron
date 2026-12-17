@@ -2,10 +2,13 @@
 # Copyright (c) 2026 The Leptron contributors
 """Library application settings and the versioned Runtime bridge."""
 
+import hashlib
+import json
 from pathlib import Path
 import subprocess
+import sys
 
-from leptron import catalogue, discovery, library_format as fmt, runtime, settings, transactions
+from leptron import catalogue, discovery, library_format as fmt, runtime, settings, transactions, ui
 
 
 class RuntimeFailure(Exception):
@@ -59,22 +62,63 @@ def preference(config):
     return config.get("preferred_runtime", config.get("standalone_tool"))
 
 
-def app_runtime(config, wanted, capability):
+def short_name(entry):
+    return str(entry.get("version") or entry.get("tool_id") or entry.get("path")).lstrip("v")
+
+
+def usable(capability):
+    found = discovery.discover()
+    return [entry for entry in found["runtimes"] if entry["state"] == "ready" and entry["reason"] != "previous-copy"
+            and capability in (entry.get("describe") or {}).get("capabilities", [])]
+
+
+def app_runtime(config, wanted, capability, args=None, package=None):
+    """The Runtime for an app: WANTED, its preferred one, or (with ARGS, for
+    a launch) the only usable one or the person's choice, which is saved as
+    the app's preferred Runtime (decision D2)."""
     if not wanted:
         saved = preference(config)
         if isinstance(saved, dict):
             wanted = saved.get("tool_id") or saved.get("path")
-        if not wanted:
-            raise transactions.Refusal("runtime-choice-required",
-                                       "Choose a Runtime with --runtime or assign one using 'leptron runtime use R --app APP'.")
+    if not wanted and args is not None and package:
+        entries = usable(capability)
+        chosen = None
+        if len(entries) == 1:
+            chosen = entries[0]
+        elif len(entries) > 1 and ui.interactive(args):
+            index = ui.choose("{} has no Lepton Runtime yet. Which one should it use?".format(config.get("name") or package),
+                              ["{} ({})".format(short_name(e), discovery.PLACE_TEXT[e["place"]]) for e in entries])
+            chosen = entries[index] if index is not None else None
+        if chosen is not None:
+            remember_runtime(package, chosen)
+            ui.say("{} will use Lepton Runtime {}. Change it with 'leptron runtime use R --app {}'.".format(
+                config.get("name") or package, short_name(chosen), package))
+            wanted = chosen["root"]
+        elif entries:
+            raise transactions.Refusal("runtime-choice-required", "Choose a Lepton Runtime for this app: {}. For "
+                                       "example 'leptron runtime use {} --app {}'.".format(
+                                           ", ".join(short_name(e) for e in entries), short_name(entries[0]), package),
+                                       candidates=[short_name(e) for e in entries])
+    if not wanted:
+        raise transactions.Refusal("runtime-choice-required", "Install a Lepton Runtime first: see 'leptron runtime "
+                                   "available' and 'leptron runtime install VERSION'.")
     return session_runtime(capability, wanted)
+
+
+def remember_runtime(package, entry):
+    chosen = transactions.selection()
+    assignment = {"path": entry["root"], "tool_id": (entry.get("describe") or {}).get("tool_id") or entry["tool_id"]}
+    with transactions.locked(chosen, package, write=True) as root:
+        directory, config, _ = fmt.load_app(root, package, verify=True)
+        transactions.ensure_selected(chosen)
+        fmt.atomic_json(directory / "config.json", dict(config, preferred_runtime=assignment, standalone_tool=assignment))
 
 
 def set_runtime(args):
     if args.new_apps:
         raise transactions.Refusal("invalid-options", "Choose either --app or --new-apps.")
-    chosen, package, _, _ = app_config(args.app)
-    assignment = None
+    chosen, package, config, _ = app_config(args.app)
+    assignment = desc = None
     if not args.default:
         if not args.runtime:
             raise transactions.Refusal("runtime-choice-required", "Give a Runtime or use --default to clear the preference.")
@@ -92,7 +136,8 @@ def set_runtime(args):
         else:
             legacy = assignment
         fmt.atomic_json(directory / "config.json", dict(config, preferred_runtime=assignment, standalone_tool=legacy))
-    return {"package": package, "preferred_runtime": assignment}
+    return {"package": package, "name": config.get("name") or package, "preferred_runtime": assignment,
+            "version": (desc or {}).get("version")}
 
 
 def launch(args, apply=False):
@@ -101,7 +146,9 @@ def launch(args, apply=False):
         raise transactions.Refusal("invalid-options", "Preview and verify the APK during staging, before using --now.")
     app = args.file if apply else args.app
     chosen, package, config, file = app_config(app)
-    tool, desc = app_runtime(config, getattr(args, "runtime", None), "launch-checked-revision")
+    tool, desc = app_runtime(config, getattr(args, "runtime", None), "launch-checked-revision", args, package)
+    if preference(config) is None:
+        _, config, file = app_config(app)[1:]
     if not apply and getattr(args, "json", False) and "launch-json" not in desc["capabilities"]:
         raise transactions.Refusal("runtime-capability", "Use plain output or choose a Runtime with structured launches.")
     with transactions.locked(chosen, package) as root:
@@ -457,3 +504,282 @@ def remove_library(args):
             state.pop("library_selection", None)
             state["known_libraries"] = history
     return dict(result, state="removed")
+
+
+# ---------------------------------------------------------------- other data (interface 1.4)
+
+def other_data(chosen, package, wanted=None, required=False):
+    """The app's data outside its App Profile, as the Runtime finds it, or
+    None when no Runtime offers profile-other (and REQUIRED is false)."""
+    try:
+        tool, _ = session_runtime("profile-other", wanted)
+    except (transactions.Refusal, RuntimeFailure):
+        if required:
+            raise transactions.Refusal("runtime-capability", "Install a newer Lepton Runtime (interface 1.4) to "
+                                       "list and delete this app's other data.")
+        return None
+    rows = require_ok(runtime.call(tool, ["profile-other", "list", "--library", chosen[0], "--library-id", chosen[1],
+                                          "--package", package], 300))["profiles"]
+    return tool, rows
+
+
+def other_text(row):
+    where = {"steam": "Steam shortcut data" + (", AppID {}".format(row["appid"]) if row.get("appid") else ""),
+             "standalone": "old 'leptron run' data", "recorded": "other App Profile"}.get(row.get("origin"), "data")
+    if not row.get("exists"):
+        return "{}, already gone (only its record is removed): {}".format(where, row["path"])
+    details = []
+    if row.get("made_by"):
+        details.append("made by Lepton " + str(row["made_by"]).lstrip("v"))
+    if row.get("supported") is False:
+        details.append("from before v0.5.0")
+    details.append(ui.size(row.get("size")))
+    return "{} ({}): {}".format(where, ", ".join(details), row["path"])
+
+
+def remove_other(tool, chosen, package, path, yes, expect):
+    command = ["profile-other", "remove", "--library", chosen[0], "--library-id", chosen[1], "--package", package,
+               "--profile", path]
+    if yes:
+        command += ["--yes", "--expect", expect]
+    return require_ok(runtime.call(tool, command, 1800))
+
+
+def combined(parts):
+    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+
+
+def remove_profile(args):
+    """profile remove PATH: a retained canonical profile (by package or path),
+    or any other data of a Library app (interface 1.4)."""
+    chosen = transactions.selection()
+    raw = args.app
+    package = Path(raw).name
+    if raw == package or raw == str(chosen[0] / fmt.PROFILES / package):
+        return retention(args)
+    wanted = str(Path(raw).expanduser().absolute())
+    with transactions.locked(chosen, None) as root:
+        packages = [item.name for item in fmt.app_entries(root)]
+    for package in packages:
+        found = other_data(chosen, package, args.runtime, required=True)
+        tool, rows = found
+        row = next((row for row in rows if row["path"] == wanted or row["path"] == str(Path(wanted).resolve())), None)
+        if row is None:
+            continue
+        transactions.ensure_selected(chosen)
+        result = remove_other(tool, chosen, package, row["path"], args.yes and not getattr(args, "dry_run", False),
+                              args.expect)
+        return dict(result, package=package, profile=row, summary=["Delete " + other_text(row)])
+    raise transactions.Refusal("profile-unknown", "{} is not an App Profile or other data of a Library app. See "
+                               "'leptron profile list'.".format(raw))
+
+
+def uninstall(args):
+    """Uninstall; with --delete-data the app's other data goes too, under one
+    confirmation (decision 2e.7 §3.7)."""
+    chosen = transactions.selection()
+    _, package, config, _ = app_config(args.app)
+    others = other_data(chosen, package, args.runtime) if args.delete_data else None
+    rows = [row for row in (others[1] if others else [])]
+    yes, expect = args.yes and not getattr(args, "dry_run", False), args.expect
+    args.yes, args.expect = False, None
+    previews = [remove_other(others[0], chosen, package, row["path"], False, None) for row in rows]
+    main = retention(args)
+    digest = combined([main.get("digest")] + [item.get("digest") for item in previews])
+    name = config.get("name") or package
+    summary = ["Uninstall {} ({}) {}".format(name, package, config.get("version_name") or "")]
+    if args.delete_data:
+        summary.append("  Its App Profile data is deleted permanently.")
+        summary += ["  Also deleted: " + other_text(row) for row in rows]
+    else:
+        summary.append("  Its data is kept and comes back if you install it again ('leptron profile list --kept').")
+        left = (main.get("plan") or {}).get("other_profiles") or []
+        if left:
+            summary.append("  Other data is left as it is: " + ", ".join(left) + " ('leptron profile remove PATH').")
+    summary.append("  Steam shortcuts and menu entries for it stop working ('leptron steam remove {}').".format(package))
+    preview = dict(main, state="planned", digest=digest, package=package, summary=summary, other_data=rows)
+    if not yes:
+        return preview
+    if expect != digest:
+        raise transactions.Refusal("plan-changed", "The uninstall plan changed. Review it again.", **preview)
+    for row, item in zip(rows, previews):
+        transactions.ensure_selected(chosen)
+        remove_other(others[0], chosen, package, row["path"], True, item["digest"])
+    args.yes, args.expect = True, main["digest"]
+    return dict(retention(args), package=package, summary=summary, other_data=rows, state="applied")
+
+
+def reset_all(args):
+    """reset APP --all: the App Profile's User Data and all other data."""
+    chosen, package, config, _ = app_config(args.app)
+    tool, rows = other_data(chosen, package, args.runtime, required=True)
+    yes, expect = args.yes, args.expect
+    previews = [remove_other(tool, chosen, package, row["path"], False, None) for row in rows]
+    profile = chosen[0] / fmt.PROFILES / package
+    reset = None
+    if fmt.exists(profile / "baked"):
+        args.yes, args.expect = False, None
+        reset = reset_preview(args)
+    digest = combined([reset and reset.get("digest")] + [item.get("digest") for item in previews])
+    name = config.get("name") or package
+    summary = ["Start {} afresh: delete all of its data permanently".format(name)]
+    if reset is not None:
+        summary.append("  App Profile User Data: " + str(profile))
+    summary += ["  " + other_text(row) for row in rows]
+    if reset is None and not rows:
+        return {"package": package, "state": "unchanged", "summary": ["{} has no data to delete.".format(name)]}
+    preview = {"package": package, "state": "planned", "digest": digest, "summary": summary, "other_data": rows}
+    if not yes:
+        return preview
+    if expect != digest:
+        raise transactions.Refusal("plan-changed", "The reset plan changed. Review it again.", **preview)
+    for row, item in zip(rows, previews):
+        transactions.ensure_selected(chosen)
+        remove_other(tool, chosen, package, row["path"], True, item["digest"])
+    if reset is not None:
+        args.yes, args.expect = True, reset["digest"]
+        profiles(args)
+    return dict(preview, state="applied")
+
+
+def reset_preview(args):
+    """The Runtime's reset plan, which reports itself as confirmation-required."""
+    try:
+        return profiles(args)
+    except RuntimeFailure as exc:
+        outcome = exc.outcome.get("result") or {}
+        if exc.outcome.get("status") == "confirmation-required" or outcome.get("status") == "confirmation-required":
+            plan = outcome.get("plan") if isinstance(outcome, dict) else None
+            return {"digest": (plan or {}).get("digest") or outcome.get("digest"), "plan": plan}
+        raise
+
+
+def with_other_data(args, result):
+    """profile list: add each app's other data when a Runtime can list it."""
+    try:
+        chosen = transactions.selection()
+        with transactions.locked(chosen, None) as root:
+            packages = [item.name for item in fmt.app_entries(root)]
+    except (transactions.Refusal, ValueError, OSError):
+        return result
+    rows = [row for row in result["profiles"] if row.get("kind") != "recorded"]
+    for package in packages:
+        try:
+            found = other_data(chosen, package, getattr(args, "runtime", None))
+        except (transactions.Refusal, RuntimeFailure):
+            found = None
+        if found is None:
+            return result
+        rows += [dict(row, package=package, kind="other", profile=row["path"],
+                      state="present" if row.get("exists") else "gone") for row in found[1]]
+    return dict(result, profiles=rows)
+
+
+# ---------------------------------------------------------------- Steam shortcuts (2e.7 §3.9)
+
+def steam_folder():
+    from leptron import steam
+    found = steam.resolve()
+    if found.state != "found":
+        raise transactions.Refusal("steam-unavailable", found.problem or "Steam was not found.")
+    return found.root
+
+
+def steam_refusal(exc):
+    return transactions.Refusal(getattr(exc, "reason", "steam-files"), str(exc), **getattr(exc, "details", {}))
+
+
+def steam_add(args):
+    from leptron import steam_shortcuts as shortcuts
+    root = steam_folder()
+    chosen, package, config, apk = app_config(args.app)
+    tool, desc = app_runtime(config, args.runtime, "launch-checked-revision", args, package)
+    if not desc.get("steam_registered"):
+        raise transactions.Refusal("runtime-not-in-steam", "Lepton Runtime {0} is not registered with Steam. "
+                                   "Install it into Steam with 'leptron runtime install {0} --steam', or choose "
+                                   "another with --runtime.".format(str(desc.get("version") or desc["tool_id"]).lstrip("v")))
+    try:
+        if not args.dry_run:
+            shortcuts.require_closed()
+        user, account = shortcuts.select_user(root, args.steam_account, ui.choose if ui.interactive(args) else None)
+        name = args.name or config.get("name") or package
+        changes, details = shortcuts.plan_add(root, user, apk, name, desc["tool_id"])
+        result = {"package": package, "name": name, "account": shortcuts.account_text(user, account),
+                  "appid": details["appid"], "runtime": desc["tool_id"],
+                  "runtime_version": str(desc.get("version") or "").lstrip("v"),
+                  "reused_compatdata": details["reused_compatdata"], "target": str(apk)}
+        if args.dry_run:
+            return dict(result, state="planned")
+        transactions.ensure_selected(chosen)
+        shortcuts.write(changes)
+    except (shortcuts.SteamError, ValueError, UnicodeError) as exc:
+        raise steam_refusal(exc) from None
+    return dict(result, state="added")
+
+
+def library_targets(chosen):
+    with transactions.locked(chosen, None) as root:
+        targets = {}
+        for directory in fmt.app_entries(root):
+            for suffix in fmt.FORMATS:
+                targets[str(directory / (directory.name + suffix))] = directory.name
+    return targets
+
+
+def steam_remove(args):
+    from leptron import steam_shortcuts as shortcuts
+    root = steam_folder()
+    chosen = transactions.selection()
+    package = args.app
+    if not fmt.PACKAGE.fullmatch(package):
+        package = transactions.resolve(args.app)[1]
+    targets = [chosen[0] / package / (package + suffix) for suffix in fmt.FORMATS]
+    try:
+        if not args.dry_run:
+            shortcuts.require_closed()
+        changes, removed = [], []
+        for target in targets:
+            more, gone = shortcuts.plan_remove(root, target)
+            changes += more
+            removed += gone
+        if not removed:
+            return {"package": package, "state": "unchanged", "removed": []}
+        if args.dry_run:
+            return {"package": package, "state": "planned", "removed": removed}
+        shortcuts.write(changes)
+    except (shortcuts.SteamError, ValueError, UnicodeError) as exc:
+        raise steam_refusal(exc) from None
+    return {"package": package, "state": "removed", "removed": removed}
+
+
+def steam_list(args):
+    from leptron import steam_shortcuts as shortcuts
+    root = steam_folder()
+    chosen = transactions.selection()
+    rows, complete = shortcuts.listing(root, library_targets(chosen))
+    installed = {(entry.get("describe") or {}).get("tool_id") or entry["tool_id"]: short_name(entry)
+                 for entry in discovery.discover()["runtimes"] if entry["state"] == "ready"}
+    for row in rows:
+        row["runtime"] = installed.get(row["tool"])
+        row["runtime_installed"] = row["tool"] in installed
+    if args.app:
+        package = args.app if fmt.PACKAGE.fullmatch(args.app) else transactions.resolve(args.app)[1]
+        rows = [row for row in rows if row["package"] == package]
+    return {"shortcuts": rows, "complete": complete, "steam": str(root)}
+
+
+def steam_counts(chosen):
+    """{package: shortcut count}, or None when Steam cannot be read. No
+    Steam at all: no shortcuts."""
+    from leptron import steam, steam_shortcuts as shortcuts
+    if steam.resolve().state in ("absent", "flatpak"):
+        return {}
+    try:
+        root = steam_folder()
+        rows, _ = shortcuts.listing(root, library_targets(chosen))
+    except (transactions.Refusal, ValueError, OSError, UnicodeError):
+        return None
+    counts = {}
+    for row in rows:
+        counts[row["package"]] = counts.get(row["package"], 0) + 1
+    return counts

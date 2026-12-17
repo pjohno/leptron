@@ -65,6 +65,7 @@ from this list.
 | `tests/test_application.py` | Original disposable Library lifecycle fixtures. | MIT, The Leptron contributors |
 | `tests/test_transactions.py` | Original signature policy fixtures. | MIT, The Leptron contributors |
 | `tests/test_catalogue.py` | Original read-only catalogue and lock tests. | MIT, The Leptron contributors |
+| `tests/test_usability.py` | Original completion, output, confirmation and Steam shortcut tests. | MIT, The Leptron contributors |
 | `lib/leptron/library.py` | Original selection logic; uses the pinned format subset below | MIT, The Leptron contributors |
 | `lib/leptron/library_format.py` | Generated projection of Lepton's Library format module at 6f4e4d3030df731780063f2e842e5b94582f3afc. See docs/library-format.md. | MIT, Valve Corporation and The Leptron contributors |
 | `lib/leptron/apk.py` | Archive envelope checks derived from Lepton's Android Library importer at f3b16af38f15249ce151409c364c4f968c96f8c0. Inspection and resource selection are new. | MIT, Valve Corporation and The Leptron contributors |
@@ -76,6 +77,10 @@ from this list.
 | `vendor/apk-info-extractor/` | Rust source and original dependency pins from Lepton's APK metadata reader at 163ac1fd346154d59fede6a40bf206655975cc37. Resource lookup, manifest label selection and additive JSON fields are Leptron changes. The new asc-arsc 0.1.1 source records Git 33f192967f30edb6d3fd626f9455755716506096. Cargo.lock records crate checksums. See docs/library-format.md. | MIT (port notice and Leptron changes); separately licensed dependencies |
 
 | `lib/leptron/storage.py` | Original allocated storage reporting. | MIT, The Leptron contributors |
+| `lib/leptron/ui.py` | Original prompts and text layout for the command line. | MIT, The Leptron contributors |
+| `lib/leptron/completion.py` | Original completion walker over Leptron's own parser. It keeps the word protocol of Lepton's `leptron __complete` at 68621aa so either program serves either script. | MIT, The Leptron contributors |
+| `lib/leptron/completions/` | The bash, zsh and fish scripts, unmodified from Lepton's `compat_tool/tools/completions/` at 68621aa (written for the earlier leptron command in that repository). | MIT, The Leptron contributors |
+| `lib/leptron/steam_shortcuts.py` | Shortcut AppID, binary `shortcuts.vdf` and `config.vdf` mapping code derived from Lepton's `compat_tool/tools/lepton-add-game` and `lepton_steam.py` at 68621aa; account choice, the plan/write split, backups and rollback are new. | MIT, Valve Corporation and The Leptron contributors |
 
 ## Background
 
