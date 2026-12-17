@@ -22,6 +22,7 @@ SHELLS = ("bash", "zsh", "fish")
 HERE = Path(__file__).resolve().parent / "completions"
 SCRIPT_NAMES = {"bash": "leptron.bash", "zsh": "_leptron", "fish": "leptron.fish"}
 APK_TYPES = (".apk", ".apkm", ".xapk")
+BUNDLE_TYPES = (".tar.gz",)
 DEADLINE = 0.75
 HIDDEN = {"__complete"}
 
@@ -69,6 +70,9 @@ def accounts():
 def values(metavar, dest, current=""):
     """Candidates for an argument, by its metavar or destination."""
     key = (metavar or dest or "").upper()
+    if key == "VERSION|FILE":
+        # A Lepton Runtime: a published version, or a bundle file.
+        return paths(current, BUNDLE_TYPES)
     if "|" in key:
         return [item for part in key.split("|") for item in values(part, dest, current)]
     if key in ("APP", "TARGET_APP", "APPS"):
@@ -100,7 +104,7 @@ def paths(prefix, extensions=None):
             continue
         if item.is_dir():
             found.append(shown + item.name + "/")
-        elif extensions is None or item.suffix.lower() in extensions:
+        elif extensions is None or item.name.lower().endswith(tuple(extensions)):
             found.append(shown + item.name)
     return found
 

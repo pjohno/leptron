@@ -3,6 +3,11 @@
 Leptron uses semantic versioning. Builds before the first release are
 `0.1.0-dev.N`.
 
+## 0.1.0-dev.12 (unreleased)
+
+- `runtime install FILE` works with a relative path (Deck test of dev.11).
+- Completion offers `.tar.gz` bundles for `runtime install`, not APKs.
+
 ## 0.1.0-dev.11 (unreleased)
 
 - Shell completion for bash, zsh and fish, installed by the installer

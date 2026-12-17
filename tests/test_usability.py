@@ -57,6 +57,10 @@ class Completion(HomeTestCase):
         self.assertEqual(self.complete("install", prefix),
                          [prefix + "a.apk", prefix + "b.XAPK", prefix + "sub/"])
         self.assertEqual(self.complete("library", "use", prefix), [prefix + "sub/"])
+        (folder / "lepton-x86_64-v0.5.0.tar.gz").write_text("")
+        (folder / "lepton-x86_64-v0.5.0.tar.gz.sha256").write_text("")
+        self.assertEqual(self.complete("runtime", "install", prefix),
+                         [prefix + "lepton-x86_64-v0.5.0.tar.gz", prefix + "sub/"])
         # The Lepton Runtime's scripts call with --shell=bash and quoted words.
         quoted = "'" + prefix + "a"
         self.assertEqual(self.complete("--shell=bash", "install", quoted), [prefix + "a.apk"])

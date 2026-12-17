@@ -215,6 +215,16 @@ class Installs(HomeTestCase):
         self.assertIn("Lepton Runtime 0.5.0 is installed in Lepton's standalone folder.", out)
         self.assertIn("The Lepton Runtime for new apps is unchanged.", out)
 
+    def test_a_relative_bundle_path_works(self):
+        # The bundle's installer runs in the bundle's folder: Leptron passes absolute paths.
+        archive = self.bundle(self.work / "b", self.identity())
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(str(self.work))
+        data = self.run_json("runtime", "install", os.path.relpath(str(archive)), "--accept-unsigned")
+        self.assertEqual(data["runtime"]["state"], "ready")
+        for call in self.calls():
+            self.assertEqual(call[-1], str(archive.resolve()))
+
     def test_file_installs_into_the_standalone_folder_without_steam(self):
         archive = self.bundle(self.work / "b", self.identity())
         data = self.run_json("runtime", "install", archive, "--accept-unsigned")

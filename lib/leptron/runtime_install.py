@@ -151,7 +151,8 @@ def install(source, choice=None, reinstall=False, yes=False, accept_unsigned=Fal
 
     release = None
     if looks_like_file(source):
-        archive = Path(os.path.expanduser(source))
+        # Absolute: the bundle's installer runs in the bundle's own folder.
+        archive = Path(os.path.abspath(os.path.expanduser(source)))
         if not archive.is_file():
             raise refused("not-found", "No bundle file {}.".format(archive))
         plan["file"] = str(archive.resolve())
