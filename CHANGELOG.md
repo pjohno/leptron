@@ -3,6 +3,16 @@
 Leptron uses semantic versioning. Builds before the first release are
 `0.1.0-dev.N`.
 
+## 0.1.0-dev.13 (unreleased)
+
+- `steam update` points an app's shortcuts at its Lepton Runtime, keeping
+  their AppID, artwork and data; `steam list` shows shortcuts whose Runtime
+  is gone, and `runtime use R --app APP` offers to update them.
+- `steam add FILE` (an APK outside the Library) and `steam add --google-play`
+  (needs Lepton Runtime interface 1.5 `gapps`).
+- When Steam is running, Leptron asks you to exit it and waits; it never
+  closes or starts Steam. `uninstall` says which shortcuts to remove.
+
 ## 0.1.0-dev.12 (unreleased)
 
 - `runtime install FILE` works with a relative path (Deck test of dev.11).

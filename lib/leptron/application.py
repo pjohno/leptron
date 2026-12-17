@@ -4,6 +4,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -136,8 +137,21 @@ def set_runtime(args):
         else:
             legacy = assignment
         fmt.atomic_json(directory / "config.json", dict(config, preferred_runtime=assignment, standalone_tool=legacy))
-    return {"package": package, "name": config.get("name") or package, "preferred_runtime": assignment,
-            "version": (desc or {}).get("version")}
+    result = {"package": package, "name": config.get("name") or package, "preferred_runtime": assignment,
+              "version": (desc or {}).get("version")}
+    stale = [row for row in (shortcuts_of_app(chosen, package) or []) if assignment and row["tool"] != desc["tool_id"]]
+    result["stale_shortcuts"] = len(stale)
+    version = str(desc.get("version") or desc["tool_id"]).lstrip("v") if desc else None
+    if stale and ui.interactive(args) and ui.ask("Also point its {} Steam shortcut{} at Lepton Runtime {}?".format(
+            len(stale), "" if len(stale) == 1 else "s", version)):
+        from argparse import Namespace
+        try:
+            done = steam_update(Namespace(app=package, google_play=False, runtime=args.runtime, dry_run=False,
+                                          json=False))
+            result["shortcuts_updated"] = len(done["shortcuts"])
+        except transactions.Refusal as exc:
+            result["shortcuts_message"] = str(exc)
+    return result
 
 
 def launch(args, apply=False):
@@ -596,8 +610,17 @@ def uninstall(args):
         left = (main.get("plan") or {}).get("other_profiles") or []
         if left:
             summary.append("  Other data is left as it is: " + ", ".join(left) + " ('leptron profile remove PATH').")
-    summary.append("  Steam shortcuts and menu entries for it stop working ('leptron steam remove {}').".format(package))
-    preview = dict(main, state="planned", digest=digest, package=package, summary=summary, other_data=rows)
+    found = shortcuts_of_app(chosen, package)
+    if found:
+        summary.append("  Its {} Steam shortcut{} stay{} in Steam and will not start. Leptron does not change Steam "
+                       "here: remove {} with 'leptron steam remove {}' while Steam is closed.".format(
+                           len(found), "" if len(found) == 1 else "s", "s" if len(found) == 1 else "",
+                           "it" if len(found) == 1 else "them", package))
+    elif found is None:
+        summary.append("  If it has Steam shortcuts, remove them with 'leptron steam remove {}' while Steam is "
+                       "closed.".format(package))
+    preview = dict(main, state="planned", digest=digest, package=package, summary=summary, other_data=rows,
+                   steam_shortcuts=len(found or []))
     if not yes:
         return preview
     if expect != digest:
@@ -606,7 +629,8 @@ def uninstall(args):
         transactions.ensure_selected(chosen)
         remove_other(others[0], chosen, package, row["path"], True, item["digest"])
     args.yes, args.expect = True, main["digest"]
-    return dict(retention(args), package=package, summary=summary, other_data=rows, state="applied")
+    return dict(retention(args), package=package, summary=summary, other_data=rows, state="applied",
+                steam_shortcuts=len(found or []))
 
 
 def reset_all(args):
@@ -689,32 +713,167 @@ def steam_refusal(exc):
     return transactions.Refusal(getattr(exc, "reason", "steam-files"), str(exc), **getattr(exc, "details", {}))
 
 
+def steam_closed(args):
+    """Steam must be closed to change its files; in a terminal the person can
+    exit it and press Enter (decision G1). Leptron never closes Steam."""
+    from leptron import steam_shortcuts as shortcuts
+    shortcuts.require_closed(ui.wait if ui.interactive(args) else None)
+
+
+def in_steam(desc):
+    if not desc.get("steam_registered"):
+        version = str(desc.get("version") or desc["tool_id"]).lstrip("v")
+        raise transactions.Refusal("runtime-not-in-steam", "Lepton Runtime {0} is not registered with Steam. "
+                                   "Install it into Steam with 'leptron runtime install {0} --steam', or choose "
+                                   "another with --runtime.".format(version))
+
+
+def pick_runtime(args, capability, label, suitable=lambda describe: True):
+    """A Runtime for a shortcut that is not a Library app: --runtime, the
+    Runtime for new apps, the only suitable one, or the person's choice.
+    Nothing is saved."""
+    wanted = args.runtime
+    if not wanted:
+        default = settings.new_apps_runtime()
+        if isinstance(default, dict) and suitable_entry(default, capability, suitable):
+            wanted = default.get("tool_id") or default.get("path")
+    if not wanted:
+        entries = [entry for entry in usable(capability) if suitable(entry.get("describe") or {})]
+        chosen = None
+        if len(entries) == 1:
+            chosen = entries[0]
+        elif len(entries) > 1 and ui.interactive(args):
+            index = ui.choose("Which Lepton Runtime should {} use?".format(label),
+                              ["{} ({})".format(short_name(e), discovery.PLACE_TEXT[e["place"]]) for e in entries])
+            chosen = entries[index] if index is not None else None
+        elif len(entries) > 1:
+            raise transactions.Refusal("runtime-choice-required", "Choose a Lepton Runtime with --runtime: {}.".format(
+                ", ".join(short_name(e) for e in entries)), candidates=[short_name(e) for e in entries])
+        if chosen is None:
+            raise transactions.Refusal("runtime-choice-required", "No suitable Lepton Runtime is installed in Steam. "
+                                       "See 'leptron runtime list'.")
+        wanted = chosen["root"]
+    return session_runtime(capability, wanted)
+
+
+def suitable_entry(default, capability, suitable):
+    for entry in usable(capability):
+        names = {entry.get("root"), entry.get("tool_id"), (entry.get("describe") or {}).get("tool_id")}
+        if names & {default.get("path"), default.get("tool_id")}:
+            return suitable(entry.get("describe") or {})
+    return False
+
+
+def external_file(text):
+    """The absolute path of an APK outside the Library, or None when TEXT is
+    not such a file."""
+    path = Path(os.path.expanduser(text))
+    if not path.is_file() or path.suffix.lower() not in (".apk", ".apkm", ".xapk"):
+        return None
+    return Path(os.path.abspath(str(path)))
+
+
 def steam_add(args):
     from leptron import steam_shortcuts as shortcuts
     root = steam_folder()
-    chosen, package, config, apk = app_config(args.app)
-    tool, desc = app_runtime(config, args.runtime, "launch-checked-revision", args, package)
-    if not desc.get("steam_registered"):
-        raise transactions.Refusal("runtime-not-in-steam", "Lepton Runtime {0} is not registered with Steam. "
-                                   "Install it into Steam with 'leptron runtime install {0} --steam', or choose "
-                                   "another with --runtime.".format(str(desc.get("version") or desc["tool_id"]).lstrip("v")))
+    extra = []
+    chosen = package = None
+    if args.google_play:
+        if args.app:
+            raise transactions.Refusal("invalid-options", "Give either APP or --google-play.")
+        tool, desc = pick_runtime(args, "launch", "Google Play", lambda d: d.get("gapps") is True
+                                  and d.get("steam_registered"))
+        if desc.get("gapps") is not True:
+            raise transactions.Refusal("runtime-without-google-play", "This Lepton Runtime has no Google Play. Choose "
+                                       "one with Google apps (GApps) with --runtime.")
+        kind, target, name = "google-play", shortcuts.google_play_target(), args.name or shortcuts.GOOGLE_PLAY_NAME
+        package = shortcuts.GOOGLE_PLAY_PACKAGE
+    elif not args.app:
+        raise transactions.Refusal("invalid-options", "Name the app to add, or use --google-play.")
+    else:
+        external = external_file(args.app)
+        library_root = None
+        try:
+            library_root = transactions.selection()[0]
+        except transactions.Refusal:
+            pass
+        if external is not None and not (library_root and str(external).startswith(str(library_root) + os.sep)):
+            from leptron import apk as apk_module
+            try:
+                label = apk_module.inspect(str(external), None).get("name")
+            except Exception:  # noqa: BLE001 - the name is only a default
+                label = None
+            name = args.name or label or external.stem
+            tool, desc = pick_runtime(args, "launch", name, lambda d: bool(d.get("steam_registered")))
+            kind, target = "external", external
+        else:
+            chosen, package, config, apk = app_config(args.app)
+            tool, desc = app_runtime(config, args.runtime, "launch-checked-revision", args, package)
+            kind, target, name = "library", apk, args.name or config.get("name") or package
+    in_steam(desc)
     try:
         if not args.dry_run:
-            shortcuts.require_closed()
+            steam_closed(args)
         user, account = shortcuts.select_user(root, args.steam_account, ui.choose if ui.interactive(args) else None)
-        name = args.name or config.get("name") or package
-        changes, details = shortcuts.plan_add(root, user, apk, name, desc["tool_id"])
-        result = {"package": package, "name": name, "account": shortcuts.account_text(user, account),
+        if kind == "google-play":
+            launch = shortcuts.plan_launch_file()
+            extra = [launch] if launch else []
+        changes, details = shortcuts.plan_add(root, user, target, name, desc["tool_id"])
+        result = {"kind": kind, "package": package, "name": name, "account": shortcuts.account_text(user, account),
                   "appid": details["appid"], "runtime": desc["tool_id"],
                   "runtime_version": str(desc.get("version") or "").lstrip("v"),
-                  "reused_compatdata": details["reused_compatdata"], "target": str(apk)}
+                  "reused_compatdata": details["reused_compatdata"], "target": str(target)}
         if args.dry_run:
             return dict(result, state="planned")
-        transactions.ensure_selected(chosen)
-        shortcuts.write(changes)
+        if chosen is not None:
+            transactions.ensure_selected(chosen)
+        shortcuts.write(extra + changes)
     except (shortcuts.SteamError, ValueError, UnicodeError) as exc:
         raise steam_refusal(exc) from None
     return dict(result, state="added")
+
+
+def shortcut_rows(args, everything=True):
+    """(Steam folder, rows) of the Lepton shortcuts, with Runtime names."""
+    from leptron import steam_shortcuts as shortcuts
+    root = steam_folder()
+    try:
+        targets = library_targets(transactions.selection())
+    except transactions.Refusal:
+        targets = {}
+    rows, complete = shortcuts.listing(root, targets, everything=everything)
+    installed = {}
+    for entry in discovery.discover()["runtimes"]:
+        if entry["state"] == "ready":
+            installed[(entry.get("describe") or {}).get("tool_id") or entry["tool_id"]] = short_name(entry)
+    for row in rows:
+        row["runtime"] = installed.get(row["tool"])
+        row["runtime_installed"] = row["tool"] in installed
+    return root, rows, complete
+
+
+def matching_rows(rows, args):
+    """The rows APP names: a package or app name, an External App's file, or
+    --google-play."""
+    from leptron import steam_shortcuts as shortcuts
+    if getattr(args, "google_play", False):
+        return [row for row in rows if row["kind"] == "google-play"], shortcuts.GOOGLE_PLAY_PACKAGE
+    external = external_file(args.app) if args.app else None
+    if external is not None:
+        target = os.path.realpath(str(external))
+        found = [row for row in rows if row["target"] == target]
+        if found or not fmt.PACKAGE.fullmatch(args.app):
+            return found, str(external)
+    package = args.app
+    if not fmt.PACKAGE.fullmatch(package):
+        package = transactions.resolve(args.app)[1]
+    # By the Library file, so an uninstalled app's shortcuts are still found.
+    root = transactions.selection()[0]
+    targets = {os.path.realpath(str(root / package / (package + suffix))) for suffix in fmt.FORMATS}
+    found = [row for row in rows if row["target"] in targets]
+    for row in found:
+        row["package"], row["kind"] = package, "library"
+    return found, package
 
 
 def library_targets(chosen):
@@ -728,17 +887,13 @@ def library_targets(chosen):
 
 def steam_remove(args):
     from leptron import steam_shortcuts as shortcuts
-    root = steam_folder()
-    chosen = transactions.selection()
-    package = args.app
-    if not fmt.PACKAGE.fullmatch(package):
-        package = transactions.resolve(args.app)[1]
-    targets = [chosen[0] / package / (package + suffix) for suffix in fmt.FORMATS]
+    if not args.app and not args.google_play:
+        raise transactions.Refusal("invalid-options", "Name the app, or use --google-play.")
+    root, rows, _ = shortcut_rows(args)
+    rows, package = matching_rows(rows, args)
     try:
-        if not args.dry_run:
-            shortcuts.require_closed()
         changes, removed = [], []
-        for target in targets:
+        for target in sorted({row["target"] for row in rows}):
             more, gone = shortcuts.plan_remove(root, target)
             changes += more
             removed += gone
@@ -746,26 +901,70 @@ def steam_remove(args):
             return {"package": package, "state": "unchanged", "removed": []}
         if args.dry_run:
             return {"package": package, "state": "planned", "removed": removed}
+        steam_closed(args)
         shortcuts.write(changes)
     except (shortcuts.SteamError, ValueError, UnicodeError) as exc:
         raise steam_refusal(exc) from None
     return {"package": package, "state": "removed", "removed": removed}
 
 
-def steam_list(args):
+def steam_update(args):
+    """Point an app's shortcuts at its Lepton Runtime (or --runtime R): only
+    Steam's compatibility tool mapping changes; AppID, name, artwork and
+    data stay."""
     from leptron import steam_shortcuts as shortcuts
-    root = steam_folder()
-    chosen = transactions.selection()
-    rows, complete = shortcuts.listing(root, library_targets(chosen))
-    installed = {(entry.get("describe") or {}).get("tool_id") or entry["tool_id"]: short_name(entry)
-                 for entry in discovery.discover()["runtimes"] if entry["state"] == "ready"}
-    for row in rows:
-        row["runtime"] = installed.get(row["tool"])
-        row["runtime_installed"] = row["tool"] in installed
-    if args.app:
-        package = args.app if fmt.PACKAGE.fullmatch(args.app) else transactions.resolve(args.app)[1]
-        rows = [row for row in rows if row["package"] == package]
+    if not args.app and not args.google_play:
+        raise transactions.Refusal("invalid-options", "Name the app, or use --google-play.")
+    root, rows, _ = shortcut_rows(args)
+    rows, package = matching_rows(rows, args)
+    if not rows:
+        return {"package": package, "state": "unchanged", "shortcuts": [],
+                "message": "{} has no Steam shortcuts.".format(package)}
+    kind = rows[0]["kind"]
+    if kind == "library":
+        _, package, config, _ = app_config(package)
+        tool, desc = app_runtime(config, args.runtime, "launch-checked-revision", args, package)
+    else:
+        tool, desc = pick_runtime(args, "launch", rows[0]["name"],
+                                  (lambda d: d.get("gapps") is True) if kind == "google-play" else (lambda d: True))
+    in_steam(desc)
+    stale = [row for row in rows if row["tool"] != desc["tool_id"]]
+    result = {"package": package, "runtime": desc["tool_id"],
+              "runtime_version": str(desc.get("version") or "").lstrip("v"),
+              "shortcuts": [dict(row, new_tool=desc["tool_id"]) for row in stale]}
+    if not stale:
+        return dict(result, state="unchanged")
+    try:
+        changes = shortcuts.plan_update(root, [row["appid"] for row in stale], desc["tool_id"])
+        if args.dry_run:
+            return dict(result, state="planned")
+        steam_closed(args)
+        shortcuts.write(changes)
+    except (shortcuts.SteamError, ValueError, UnicodeError) as exc:
+        raise steam_refusal(exc) from None
+    return dict(result, state="updated")
+
+
+def steam_list(args):
+    root, rows, complete = shortcut_rows(args)
+    if args.app or getattr(args, "google_play", False):
+        rows, _ = matching_rows(rows, args)
     return {"shortcuts": rows, "complete": complete, "steam": str(root)}
+
+
+def shortcuts_of_app(chosen, package):
+    """The app's Library shortcuts, or None when Steam cannot be read."""
+    from leptron import steam, steam_shortcuts as shortcuts
+    try:
+        root = steam_folder()
+    except transactions.Refusal:
+        return [] if steam.resolve().state in ("absent", "flatpak") else None
+    try:
+        rows, _ = shortcuts.listing(root, {str(chosen[0] / package / (package + suffix)): package
+                                           for suffix in fmt.FORMATS})
+    except (transactions.Refusal, ValueError, OSError, UnicodeError):
+        return None
+    return rows
 
 
 def steam_counts(chosen):

@@ -91,12 +91,30 @@ candidates; one that fits none is refused (`unknown-runtime`).
   Lepton Runtime. When it has none, the only usable Runtime is chosen, or
   Leptron asks which one, and the choice is saved for the app (change it with
   `runtime use R --app APP`).
-- **Steam.** `steam add APP [--name NAME] [--runtime R] [--steam-account
-  ACCOUNT] [--dry-run]` adds a Steam shortcut that starts the app with its
-  Lepton Runtime and its one App Profile, the same data `leptron run` uses.
-  `steam remove APP` removes the app's shortcuts from every account, and
-  `steam list [APP]` lists them. Steam must be closed while Leptron changes its
-  files; Leptron keeps a `.leptron-backup` copy of each file it changes.
+- **Steam.** Steam must be closed while Leptron changes its files. Leptron
+  never closes or starts Steam: in a terminal it asks you to exit Steam and
+  press Enter, and if Steam is still running nothing changes. Leptron keeps a
+  `.leptron-backup` copy of each Steam file it changes.
+  - `steam add APP [--name NAME] [--runtime R] [--steam-account ACCOUNT]
+    [--dry-run]` adds a shortcut that starts a Library app with its Lepton
+    Runtime and its one App Profile, the same data `leptron run` uses.
+  - `steam add FILE` adds an APK, APKM or XAPK outside the Library. Its data
+    stays in Steam's own folder for that shortcut, and the shortcut points at
+    the file, so keep the file where it is.
+  - `steam add --google-play` adds "Google Play (Lepton)" for a Lepton
+    Runtime with Google apps. Games installed from it keep their data in that
+    shortcut.
+  - `steam update APP|FILE|--google-play [--runtime R]` points the
+    shortcuts at the app's Lepton Runtime (or R), for example when the one
+    they used was removed. Only Steam's compatibility tool setting changes:
+    the AppID, name, artwork and data stay. `runtime use R --app APP` offers
+    to do the same.
+  - `steam remove APP|FILE|--google-play` removes the shortcuts from every
+    account and keeps the data.
+  - `steam list [APP]` lists every shortcut that uses a Lepton Runtime and
+    says which ones will not start because their Runtime is not installed.
+  - `uninstall` does not change Steam; it says which shortcuts remain to
+    remove.
 - **Older data.** An app can have data outside its App Profile: the data of
   an older Steam shortcut, or of `leptron run` before v0.5.0. `info APP` and
   `profile list` show it. `profile remove PATH` deletes one such folder;

@@ -40,6 +40,17 @@ def ask(question):
     return answer.strip().casefold() in ("y", "yes")
 
 
+def wait(message):
+    """Show MESSAGE and wait for Enter. False on end of input or Ctrl-C."""
+    sys.stderr.write(message + " ")
+    sys.stderr.flush()
+    try:
+        return bool(sys.stdin.readline())
+    except KeyboardInterrupt:
+        sys.stderr.write("\n")
+        return False
+
+
 def choose(question, options):
     """A numbered choice; the index, or None for no answer."""
     say(question)

@@ -11,22 +11,9 @@ from pathlib import Path
 from unittest import mock
 
 from library_cases import catalogue_entry
+from steam_cases import CONFIG_VDF, FakeRuntimeCalls
 from support import HomeTestCase, ROOT
 
-CONFIG_VDF = '''"InstallConfigStore"
-{
-\t"Software"
-\t{
-\t\t"Valve"
-\t\t{
-\t\t\t"Steam"
-\t\t\t{
-\t\t\t\t"AutoUpdateWindowEnabled"\t\t"0"
-\t\t\t}
-\t\t}
-\t}
-}
-'''
 
 
 class Completion(HomeTestCase):
@@ -41,7 +28,7 @@ class Completion(HomeTestCase):
             self.assertIn(name, commands)
         self.assertNotIn("__complete", commands)
         self.assertEqual(self.complete("ru"), ["run", "runtime"])
-        self.assertEqual(self.complete("steam", ""), ["add", "list", "remove"])
+        self.assertEqual(self.complete("steam", ""), ["add", "list", "remove", "update"])
         self.assertIn("--delete-data", self.complete("uninstall", "--d"))
         self.assertEqual(self.complete("completion", "z"), ["zsh"])
         # help completes command names, never options.
@@ -223,36 +210,6 @@ class SteamShortcuts(HomeTestCase):
             shortcuts.select_user(self.steam)
         user, _ = shortcuts.select_user(self.steam, "87654321")
         self.assertEqual(user.name, "87654321")
-
-
-class FakeRuntimeCalls:
-    """runtime.call for profile-other and profile-retention, recording calls."""
-
-    def __init__(self, other):
-        self.other = other
-        self.calls = []
-
-    def __call__(self, tool, args, timeout):
-        args = [str(arg) for arg in args]
-        self.calls.append(args)
-        yes = "--yes" in args
-        expect = args[args.index("--expect") + 1] if "--expect" in args else None
-        if args[:2] == ["profile-other", "list"]:
-            return {"status": "ok", "result": {"profiles": self.other}}
-        if args[:2] == ["profile-other", "remove"]:
-            path = args[args.index("--profile") + 1]
-            digest = "other-" + path
-            if not yes:
-                return {"status": "ok", "result": {"state": "planned", "digest": digest}}
-            assert expect == digest, (expect, digest)
-            return {"status": "ok", "result": {"state": "removed"}}
-        if args[0] == "profile-retention":
-            if not yes:
-                return {"status": "ok", "result": {"state": "planned", "digest": "main",
-                                                   "plan": {"digest": "main", "other_profiles": []}}}
-            assert expect == "main", expect
-            return {"status": "ok", "result": {"state": "applied"}}
-        raise AssertionError(args)
 
 
 class RuntimeFlows(HomeTestCase):

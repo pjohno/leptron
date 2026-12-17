@@ -65,6 +65,7 @@ from this list.
 | `tests/test_application.py` | Original disposable Library lifecycle fixtures. | MIT, The Leptron contributors |
 | `tests/test_transactions.py` | Original signature policy fixtures. | MIT, The Leptron contributors |
 | `tests/test_catalogue.py` | Original read-only catalogue and lock tests. | MIT, The Leptron contributors |
+| `tests/test_steam_integration.py` | Original Steam shortcut integration tests. | MIT, The Leptron contributors |
 | `tests/test_usability.py` | Original completion, output, confirmation and Steam shortcut tests. | MIT, The Leptron contributors |
 | `lib/leptron/library.py` | Original selection logic; uses the pinned format subset below | MIT, The Leptron contributors |
 | `lib/leptron/library_format.py` | Generated projection of Lepton's Library format module at 6f4e4d3030df731780063f2e842e5b94582f3afc. See docs/library-format.md. | MIT, Valve Corporation and The Leptron contributors |
@@ -80,7 +81,7 @@ from this list.
 | `lib/leptron/ui.py` | Original prompts and text layout for the command line. | MIT, The Leptron contributors |
 | `lib/leptron/completion.py` | Original completion walker over Leptron's own parser. It keeps the word protocol of Lepton's `leptron __complete` at 68621aa so either program serves either script. | MIT, The Leptron contributors |
 | `lib/leptron/completions/` | The bash, zsh and fish scripts, unmodified from Lepton's `compat_tool/tools/completions/` at 68621aa (written for the earlier leptron command in that repository). | MIT, The Leptron contributors |
-| `lib/leptron/steam_shortcuts.py` | Shortcut AppID, binary `shortcuts.vdf` and `config.vdf` mapping code derived from Lepton's `compat_tool/tools/lepton-add-game` and `lepton_steam.py` at 68621aa; account choice, the plan/write split, backups and rollback are new. | MIT, Valve Corporation and The Leptron contributors |
+| `lib/leptron/steam_shortcuts.py` | Shortcut AppID, binary `shortcuts.vdf` and `config.vdf` mapping code derived from Lepton's `compat_tool/tools/lepton-add-game` and `lepton_steam.py` at 68621aa; account choice, the plan/write split, backups and rollback are new. The Google Play launch file text is Lepton's, byte for byte, so existing shortcuts keep their AppID. | MIT, Valve Corporation and The Leptron contributors |
 
 ## Background
 

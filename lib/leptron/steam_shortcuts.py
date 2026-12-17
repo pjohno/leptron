@@ -392,10 +392,59 @@ def write(changes):
         raise
 
 
-def require_closed():
-    if steam_running():
-        raise SteamError("steam-running", "Steam is running. Exit Steam completely (Steam menu > Exit; on a Steam "
-                         "Deck, switch to Desktop Mode and exit Steam there), then try again. Nothing was changed.")
+# The Google Play shortcut opens the Play Store in the shortcut's own Android
+# data. Its target is fixed under HOME (not XDG_DATA_HOME) so the AppID, and
+# with it the installed games and sign-in, never change. The file is the one
+# Lepton's own shortcut writer made, byte for byte.
+GOOGLE_PLAY_NAME = "Google Play (Lepton)"
+GOOGLE_PLAY_PACKAGE = "com.android.vending"
+GOOGLE_PLAY_LAUNCH = (
+    "# Lepton launch file (written by lepton-add-game --google-play).\n"
+    "# The Steam shortcut \"" + GOOGLE_PLAY_NAME + "\" points here: Lepton then opens\n"
+    "# this package in the shortcut's own Android data. Do not edit or move.\n"
+    "package=" + GOOGLE_PLAY_PACKAGE + "\n"
+)
+APK_SUFFIXES = (".apk", ".apkm", ".xapk")
+
+
+def google_play_target():
+    return Path.home() / ".local/share/lepton-google-play/google-play.lepton-launch"
+
+
+def plan_launch_file():
+    """(path, original bytes, new bytes) for the Google Play launch file, or
+    None when it is already right. Refuses a folder holding APKs: Lepton
+    would treat Google Play as that game."""
+    path = google_play_target()
+    try:
+        current = path.read_bytes()
+    except OSError:
+        current = b""
+    wanted = GOOGLE_PLAY_LAUNCH.encode("utf-8")
+    if current == wanted:
+        return None
+    if path.parent.is_dir() and any(item.suffix.lower() in APK_SUFFIXES for item in path.parent.iterdir()):
+        raise SteamError("google-play-folder", "{} holds APK files; move them elsewhere and try again. Nothing was "
+                         "changed.".format(path.parent))
+    return path, current, wanted
+
+
+CLOSE_STEAM = ("Exit Steam completely (Steam menu > Exit; on a Steam Deck, switch to Desktop Mode and exit Steam "
+               "there). Leptron never closes or starts Steam itself.")
+
+
+def require_closed(ask=None):
+    """Refuse while Steam runs. ASK (a terminal prompt) lets the person exit
+    Steam and continue; Steam is checked again afterwards (decision G1)."""
+    if not steam_running():
+        return
+    if ask is not None:
+        if not ask("Steam is running. " + CLOSE_STEAM + " Then press Enter to continue (Ctrl+C stops)."):
+            raise SteamError("cancelled", "Nothing was changed.")
+        if not steam_running():
+            return
+        raise SteamError("steam-running", "Steam is still running. Nothing was changed.")
+    raise SteamError("steam-running", "Steam is running. " + CLOSE_STEAM + " Then try again. Nothing was changed.")
 
 
 def shortcuts_of(user):
@@ -415,7 +464,7 @@ def plan_add(steam, user, target, name, tool_id):
                 if isinstance(entry, dict) and os.path.realpath(target_of(entry)) == str(target)]
     if existing:
         raise SteamError("already-in-steam", "{} is already in Steam for this account as \"{}\". Nothing was "
-                         "changed.".format(target.parent.name, existing[0].get("AppName", "")),
+                         "changed.".format(target.name, existing[0].get("AppName", "")),
                          appid=existing[0].get("appid"))
     app = appid(target, name)
     if any(isinstance(entry, dict) and entry.get("appid") == app for entry in entries.values()):
@@ -479,11 +528,32 @@ def plan_remove(steam, target):
     return changes, removed
 
 
-def listing(steam, targets):
+def plan_update(steam, appids, tool_id):
+    """The config.vdf change that maps every AppID in APPIDS to TOOL_ID, or []
+    when they already are. Shortcuts themselves are not changed."""
+    config = Path(steam) / "config/config.vdf"
+    if not config.is_file():
+        raise SteamError("steam-config", "Steam's config.vdf was not found. Start Steam once, exit it, then try again.")
+    original = read_file(config)
+    text = original.decode("utf-8")
+    for app in sorted(set(appids)):
+        text = with_mapping(text, app, tool_id)
+    new = text.encode("utf-8")
+    return [] if new == original else [(config, original, new)]
+
+
+def lepton_tool(tool_id):
+    return isinstance(tool_id, str) and tool_id.startswith("lepton_")
+
+
+def listing(steam, targets, everything=False):
     """Shortcuts whose target is one of TARGETS {path: package}, for every
-    account: [{package, user, account, appid, name, tool}], and whether
-    every account's shortcuts could be read."""
+    account: [{kind, package, user, account, appid, name, tool, target}],
+    and whether every account's shortcuts could be read. EVERYTHING adds
+    the Google Play shortcut and External Apps (an APK outside the Library,
+    or any shortcut run by a Lepton Runtime): kind google-play or external."""
     wanted = {os.path.realpath(str(path)): package for path, package in targets.items()}
+    google_play = os.path.realpath(str(google_play_target()))
     tools = {}
     try:
         tools = assignments(steam)
@@ -499,8 +569,19 @@ def listing(steam, targets):
         for entry in entries.values():
             if not isinstance(entry, dict):
                 continue
-            package = wanted.get(os.path.realpath(target_of(entry)))
-            if package:
-                rows.append({"package": package, "user": user.name, "account": name, "appid": entry.get("appid"),
-                             "name": entry.get("AppName", ""), "tool": tools.get(entry.get("appid"))})
+            target = os.path.realpath(target_of(entry))
+            package, kind = wanted.get(target), "library"
+            tool = tools.get(entry.get("appid"))
+            if not package and everything:
+                if target == google_play:
+                    package, kind = GOOGLE_PLAY_PACKAGE, "google-play"
+                elif target.lower().endswith(APK_SUFFIXES) or lepton_tool(tool):
+                    kind = "external"
+                else:
+                    continue
+            elif not package:
+                continue
+            rows.append({"kind": kind, "package": package, "user": user.name, "account": name,
+                         "appid": entry.get("appid"), "name": entry.get("AppName", ""), "tool": tool,
+                         "target": target})
     return rows, complete
