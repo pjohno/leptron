@@ -78,6 +78,7 @@ from this list.
 | `vendor/apk-info-extractor/` | Rust source and original dependency pins from Lepton's APK metadata reader at 163ac1fd346154d59fede6a40bf206655975cc37. Resource lookup, manifest label selection and additive JSON fields are Leptron changes. The new asc-arsc 0.1.1 source records Git 33f192967f30edb6d3fd626f9455755716506096. Cargo.lock records crate checksums. See docs/library-format.md. | MIT (port notice and Leptron changes); separately licensed dependencies |
 
 | `lib/leptron/storage.py` | Original allocated storage reporting. | MIT, The Leptron contributors |
+| `extra/artwork/` | Leptron's icons, wordmarks and social preview, from the Lepton family themes (17 December 2026). Not shipped in the package. | MIT, The Leptron contributors |
 | `lib/leptron/ui.py` | Original prompts and text layout for the command line. | MIT, The Leptron contributors |
 | `lib/leptron/completion.py` | Original completion walker over Leptron's own parser. It keeps the word protocol of Lepton's `leptron __complete` at 68621aa so either program serves either script. | MIT, The Leptron contributors |
 | `lib/leptron/completions/` | The bash, zsh and fish scripts, unmodified from Lepton's `compat_tool/tools/completions/` at 68621aa (written for the earlier leptron command in that repository). | MIT, The Leptron contributors |
