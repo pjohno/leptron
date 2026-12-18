@@ -3,6 +3,12 @@
 Leptron uses semantic versioning. Builds before the first release are
 `0.1.0-dev.N`.
 
+## 0.1.0-dev.15 (unreleased)
+
+- Add, refresh, list and remove desktop menu entries for Library apps.
+  `menu adopt --all` converts old Runtime launchers, keeping their names
+  and icons. Uninstall includes menu removal in its confirmation.
+
 ## 0.1.0-dev.14 (unreleased)
 
 - Steam artwork: `steam add` gives shortcuts an icon, logo, covers and a hero

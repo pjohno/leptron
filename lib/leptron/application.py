@@ -9,7 +9,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from leptron import catalogue, discovery, library_format as fmt, runtime, settings, transactions, ui
+from leptron import catalogue, discovery, library_format as fmt, menu, runtime, settings, transactions, ui
 
 
 class RuntimeFailure(Exception):
@@ -599,7 +599,8 @@ def uninstall(args):
     args.yes, args.expect = False, None
     previews = [remove_other(others[0], chosen, package, row["path"], False, None) for row in rows]
     main = retention(args)
-    digest = combined([main.get("digest")] + [item.get("digest") for item in previews])
+    entries = menu.records(chosen[1], package)
+    digest = combined([main.get("digest"), entries] + [item.get("digest") for item in previews])
     name = config.get("name") or package
     summary = ["Uninstall {} ({}) {}".format(name, package, config.get("version_name") or "")]
     if args.delete_data:
@@ -610,6 +611,8 @@ def uninstall(args):
         left = (main.get("plan") or {}).get("other_profiles") or []
         if left:
             summary.append("  Other data is left as it is: " + ", ".join(left) + " ('leptron profile remove PATH').")
+    for legacy, record in entries:
+        summary.append("  Remove desktop menu entry: " + menu.describe(legacy, record)["path"])
     found = shortcuts_of_app(chosen, package)
     if found:
         summary.append("  Its {} Steam shortcut{} stay{} in Steam and will not start. Leptron does not change Steam "
@@ -629,7 +632,14 @@ def uninstall(args):
         transactions.ensure_selected(chosen)
         remove_other(others[0], chosen, package, row["path"], True, item["digest"])
     args.yes, args.expect = True, main["digest"]
-    return dict(retention(args), package=package, summary=summary, other_data=rows, state="applied",
+    transactions.ensure_selected(chosen)
+    result = retention(args)
+    try:
+        menu.remove(entries)
+    except (OSError, ValueError) as exc:
+        raise transactions.Refusal("menu-cleanup-incomplete", "{} was uninstalled, but desktop menu cleanup "
+                                   "failed: {}".format(package, exc)) from exc
+    return dict(result, menu_entries=len(entries), package=package, summary=summary, other_data=rows, state="applied",
                 steam_shortcuts=len(found or []))
 
 
@@ -697,6 +707,70 @@ def with_other_data(args, result):
         rows += [dict(row, package=package, kind="other", profile=row["path"],
                       state="present" if row.get("exists") else "gone") for row in found[1]]
     return dict(result, profiles=rows)
+
+
+# ---------------------------------------------------------------- Desktop menu (2g.3)
+
+def desktop_menu(args):
+    """Preview adoption before modifying either generation of menu entries."""
+    action = args.menu_command
+    package = None
+    chosen = transactions.selection()
+    if getattr(args, "app", None):
+        if action != "add" and fmt.PACKAGE.fullmatch(args.app):
+            package = args.app
+        else:
+            chosen, package, _, _ = app_config(args.app)
+    legacy = True if action == "adopt" else None
+    rows = menu.records(chosen[1], package, legacy)
+    if action == "list":
+        entries = [menu.describe(*row) for row in rows]
+        lines = ["{} ({}){}{}".format(item["name"], item["package"], " [legacy]" if item["legacy"] else "",
+                                     "" if item["present"] else " [missing]") for item in entries]
+        return dict(entries=entries, summary=lines or ["No desktop menu entries in this Library."])
+
+    old = {record["package"]: record for original, record in rows if original}
+    packages = sorted(old) if action == "adopt" else [package]
+    # Check every destination before converting the first old launcher.
+    # Include the existing replacements in a bulk adoption's confirmation.
+    def destinations():
+        if action == "remove":
+            return []
+        return [menu.destination(menu.identity(chosen[1], app)) for app in packages]
+
+    targets = destinations()
+    digest = combined([action, chosen[1], packages, rows, targets])
+    if args.expect is not None and args.expect != digest:
+        raise transactions.Refusal("plan-changed", "The desktop menu plan changed. Review it again.")
+    if not packages or (action == "remove" and not rows):
+        return dict(state="unchanged", summary=["No matching desktop menu entries."])
+    if args.dry_run or (old and action != "remove" and not args.yes):
+        summary = []
+        for app in packages:
+            verb = "Remove" if action == "remove" else "Adopt" if app in old else "Add or refresh"
+            summary.append("{} desktop menu entry for {}.".format(verb, app))
+        return dict(state="planned", summary=summary, digest=digest)
+
+    summary = []
+    with transactions.locked(chosen, None, write=True, allow_missing=True) as root:
+        transactions.ensure_selected(chosen)
+        if menu.records(chosen[1], package, legacy) != rows or destinations() != targets:
+            raise transactions.Refusal("plan-changed", "The desktop menu changed. Try again.")
+        if action == "remove":
+            menu.remove(rows)
+            summary.append("Removed {} from the desktop menu.".format(package))
+        else:
+            apps = {app: fmt.load_app(root, app) for app in packages}
+            for app, (_, config, apk) in apps.items():
+                folder = warning = None
+                if app not in old:
+                    folder, _, warning = rendered_artwork(apk)
+                menu.install(chosen, app, config.get("name") or app, folder, old.get(app))
+                verb = "Adopted" if app in old else "Updated" if rows else "Added"
+                summary.append("{} desktop menu entry for {}.".format(verb, app))
+                if warning:
+                    summary.append("Could not refresh the icon for {}. {}".format(app, warning))
+    return dict(state="applied", summary=summary, packages=packages)
 
 
 # ---------------------------------------------------------------- Steam shortcuts (2e.7 §3.9)

@@ -28,7 +28,10 @@ folder.
 | Folder | Purpose |
 |---|---|
 | `$XDG_CONFIG_HOME/leptron/` | Settings: `config.json` (0600) holds the Lepton Runtime for new apps; later the Library location and preferences |
-| `$XDG_DATA_HOME/leptron/` | The program (above), and later Leptron's records |
+| `$XDG_DATA_HOME/leptron/` | The program (above) and Leptron's records |
+| `$XDG_DATA_HOME/applications/leptron-app-ID.desktop` | Desktop launcher for a Library app |
+| `$XDG_DATA_HOME/leptron/menu/ID.json` | Library identity, package and SHA-256 hashes of the launcher and icon |
+| `$XDG_DATA_HOME/leptron/icons/ID.png` | Copy of the menu icon |
 | `$XDG_STATE_HOME/leptron/` | Logs and operation journals |
 | `$XDG_CACHE_HOME/leptron/` | Downloads and caches; deletable at any time |
 | `$XDG_RUNTIME_DIR/leptron/` | Locks |

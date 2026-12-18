@@ -91,6 +91,19 @@ candidates; one that fits none is refused (`unknown-runtime`).
   Lepton Runtime. When it has none, the only usable Runtime is chosen, or
   Leptron asks which one, and the choice is saved for the app (change it with
   `runtime use R --app APP`).
+- **Desktop menu.** `menu add APP` creates a launcher in the applications
+  menu. It starts `leptron run PACKAGE` through the installed Leptron, so
+  the app uses the same App Profile and Runtime preference as a CLI launch.
+  Keep the app's Library selected when starting it. Run `menu add APP`
+  again after updating the APK to refresh the icon.
+  - `menu list [APP]` shows the selected Library's entries, including legacy
+    launchers. `info APP` warns when one still uses the Runtime's launcher.
+  - `menu add APP` asks before adopting an old launcher and keeps its name
+    and icon. Use `menu adopt --all` to convert every legacy entry for the
+    selected Library. Preview with `--dry-run` or confirm with `--yes`.
+  - `menu remove APP` removes the launcher and its managed icon.
+    `uninstall APP` includes this step in its confirmation. Leptron checks
+    the recorded file hashes before replacing or deleting files.
 - **Steam.** Steam must be closed while Leptron changes its files. Leptron
   never closes or starts Steam: in a terminal it asks you to exit Steam and
   press Enter, and if Steam is still running nothing changes. Leptron keeps a

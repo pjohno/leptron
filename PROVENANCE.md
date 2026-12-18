@@ -67,6 +67,8 @@ from this list.
 | `tests/test_catalogue.py` | Original read-only catalogue and lock tests. | MIT, The Leptron contributors |
 | `tests/test_steam_integration.py` | Original Steam shortcut integration tests. | MIT, The Leptron contributors |
 | `tests/steam_home.py` | Original shared Steam test home. | MIT, The Leptron contributors |
+| `lib/leptron/menu.py` | Original desktop menu integration. The legacy receipt format, identity and Desktop Entry quoting follow Lepton's `compat_tool/tools/lepton_menu.py` at 6e54b77. | MIT, The Leptron contributors |
+| `tests/test_menu.py` | Original desktop menu and adoption tests. | MIT, The Leptron contributors |
 | `tests/test_artwork.py` | Original artwork renderer and Steam artwork tests. | MIT, The Leptron contributors |
 | `tests/fixtures/artwork/` | Synthetic resources (solid colours, simple shapes), their generator and build script, and the unsigned APKs aapt2 compiled from them. | MIT, The Leptron contributors |
 | `tests/test_usability.py` | Original completion, output, confirmation and Steam shortcut tests. | MIT, The Leptron contributors |

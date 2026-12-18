@@ -668,6 +668,15 @@ def cmd_catalogue(args):
     except (OSError, ValueError, RuntimeError) as exc:
         return local_failure(args, "Android Library catalogue could not be read", "library-io", exc, error=True)
     apps = [result["app"]] if app is not None else result["apps"]
+    if app is not None:
+        from leptron import menu
+        package = result["app"]["package"]
+        try:
+            if menu.records(result["library"]["id"], package, True):
+                result["menu_warning"] = ("This legacy desktop entry needs the old Runtime launcher. "
+                                          "Adopt it with 'leptron menu add {}'.".format(package))
+        except (ValueError, OSError) as exc:
+            result["menu_warning"] = "Could not check the desktop entry: {}".format(exc)
     if args.json:
         emit(dict(result, status="ok", source="leptron"), True)
         return EXIT_OK
@@ -677,6 +686,8 @@ def cmd_catalogue(args):
         text = app_info_text(result["app"])
     else:
         text = app_table(apps)
+    if result.get("menu_warning"):
+        text += "\n" + result["menu_warning"]
     emit(dict(result, status="ok", source="leptron"), False, text or "The Android Library has no apps.")
     return EXIT_OK
 
@@ -1008,7 +1019,7 @@ def add_transaction_options(parser, action):
     parser.set_defaults(handler=cmd_transaction, transaction=action)
 
 
-CONFIRMABLE = {("uninstall",), ("reset",), ("profile", "copy"), ("profile", "restore"), ("profile", "delete-backup"),
+CONFIRMABLE = {("menu",), ("uninstall",), ("reset",), ("profile", "copy"), ("profile", "restore"), ("profile", "delete-backup"),
                ("profile", "migrate"), ("profile", "backup"), ("profile", "remove"), ("profile", "adopt"),
                ("profile", "clean"), ("library", "empty"), ("library", "remove"), ("runtime", "remove"),
                ("storage",)}
@@ -1089,6 +1100,8 @@ def application_text(args, result):
     if getattr(args, "dry_run", False) and digest_of(result):
         return "\n".join(summary_lines(result) + ["Nothing was changed (--dry-run)."])
     command = args.command
+    if command == "menu":
+        return "\n".join(result["summary"])
     if command == "runtime" and args.runtime_command == "use":
         chosen = result.get("preferred_runtime")
         if not chosen:
@@ -1107,6 +1120,8 @@ def application_text(args, result):
         name = result.get("package")
         text = ("{} is uninstalled and its data deleted.".format(name) if args.delete_data else
                 "{} is uninstalled. Its data was kept: it comes back if you install the app again.".format(name))
+        if result.get("menu_entries"):
+            text += "\nRemoved its desktop menu entries."
         if result.get("steam_shortcuts"):
             text += ("\nIts Steam shortcuts are still in Steam. Remove them with 'leptron steam remove {}' while "
                      "Steam is closed.".format(name))
@@ -1205,6 +1220,8 @@ def cmd_application(args):
 
 def application_operation(args):
     from leptron import application, catalogue
+    if args.command == "menu":
+        return application.desktop_menu(args)
     if args.command == "runtime":
         result = application.remove_runtime(args) if args.runtime_command == "remove" else application.set_runtime(args)
     elif args.command == "config":
@@ -1525,6 +1542,27 @@ def build_parser():
     storage.set_defaults(handler=cmd_application)
     parsers[("storage",)] = storage
 
+    menu = commands.add_parser("menu", help="manage desktop menu entries for Library apps")
+    parsers[("menu",)] = menu
+    menu_commands = menu.add_subparsers(dest="menu_command", required=True, metavar="COMMAND", parser_class=Parser)
+    for action, description in (("add", "add, refresh or adopt an app's desktop entry"),
+                                ("remove", "remove an app's desktop entries"),
+                                ("list", "show desktop entries in the selected Library"),
+                                ("adopt", "convert legacy desktop entries in the selected Library")):
+        sub = menu_commands.add_parser(action, help=description)
+        if action == "adopt":
+            sub.add_argument("--all", action="store_true", required=True)
+        elif action == "list":
+            sub.add_argument("app", metavar="APP", nargs="?")
+        else:
+            sub.add_argument("app", metavar="APP")
+        if action == "list":
+            add_json(sub)
+        else:
+            add_transaction_options(sub, action)
+        sub.set_defaults(handler=cmd_application)
+        parsers[("menu", action)] = sub
+
     steam_group = commands.add_parser("steam", help="add, update, remove and list Steam shortcuts")
     parsers[("steam",)] = steam_group
     steam_commands = steam_group.add_subparsers(dest="steam_command", metavar="COMMAND", parser_class=Parser)
@@ -1597,8 +1635,8 @@ OLD_NAMES = {
     "add-to-steam": "leptron steam add APP",
     "remove-from-steam": "leptron steam remove APP",
     "shortcuts": "leptron steam list / leptron steam remove APP",
-    "add-to-menu": "a desktop menu command (not in this version of Leptron)",
-    "remove-from-menu": "a desktop menu command (not in this version of Leptron)",
+    "add-to-menu": "leptron menu add APP",
+    "remove-from-menu": "leptron menu remove APP",
     "profiles": "leptron profile ... (for example leptron profile copy, leptron reset APP)",
     "migrate": "leptron profile migrate APP --runtime R",
     "retained": "leptron profile list --kept / leptron profile restore / leptron profile remove",

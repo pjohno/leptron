@@ -28,8 +28,8 @@ migration, recovery or other App Profile safety logic itself.
 It can add APKs to the Library, stage updates, manage file transactions and
 refresh display metadata. Lepton installs the APK into Android at launch.
 It starts Library apps (`leptron run`), adds them to Steam (`leptron steam
-add`), and deletes older app data that blocks a start (`leptron reset APP
---all`). Desktop menu entries and artwork follow in a later phase.
+add`) and the desktop menu (`leptron menu add`), and deletes older app
+data that blocks a start (`leptron reset APP --all`).
 
 ## Requirements
 

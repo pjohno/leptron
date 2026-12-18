@@ -115,3 +115,15 @@ def folders():
     if runtime is not None:
         found.append(("runtime", runtime))
     return found
+
+
+def applications_dir():
+    return data_home() / "applications"
+
+
+def menu_dir(legacy=False):
+    return data_home() / "lepton-menu" if legacy else data_dir() / "menu"
+
+
+def icons_dir():
+    return data_dir() / "icons"
