@@ -318,6 +318,17 @@ class RuntimeChoice(HomeTestCase):
             application.app_runtime(config, "explicit", "launch-checked-revision", args, "com.example.game")
             select.assert_called_with("launch-checked-revision", "explicit")
 
+    def test_run_waits_for_android_before_saving_a_first_choice(self):
+        from leptron import application
+        only = self.entry("0.5.0-dev.52")
+        only["describe"]["capabilities"] = ["launch-remembers-runtime"]
+        with mock.patch("leptron.application.usable", return_value=[only]), \
+                mock.patch("leptron.application.session_runtime", return_value=(only["root"], {})), \
+                mock.patch("leptron.application.remember_runtime") as save:
+            application.app_runtime({}, None, "launch-checked-revision", argparse.Namespace(command="run"),
+                                    "com.example.game")
+            save.assert_not_called()
+
     def test_the_only_runtime_is_chosen_and_saved(self):
         from leptron import application
         only = self.entry("0.5.0-dev.41")

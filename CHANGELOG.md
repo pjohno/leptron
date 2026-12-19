@@ -3,6 +3,11 @@
 Leptron uses semantic versioning. Builds before the first release are
 `0.1.0-dev.N`.
 
+## 0.1.0-dev.22 (unreleased)
+
+- Let supporting Runtimes save the app preference after a successful launch
+  from Steam or the command line.
+
 ## 0.1.0-dev.21 (unreleased)
 
 - Remove canonical or other profiles by app name with a checked preview.

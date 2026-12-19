@@ -107,9 +107,14 @@ def app_runtime(config, wanted, capability, args=None, package=None):
         if missing and not entries:
             raise transactions.Refusal("runtime-unavailable", f'Install "{missing}" to recover data or install a '
                                        f'compatible Runtime and reset with leptron profile remove {package} canonical.')
-        if chosen is not None and missing:
-            ui.say(f'Runtime "{missing}" is missing. Trying {short_name(chosen)} for this launch.')
-            return session_runtime(capability, chosen["root"])
+        if chosen is not None and getattr(args, "command", None) == "run":
+            # New launchers save only after Android starts the app. Older ones
+            # still need Leptron to remember a first choice.
+            records_launch = "launch-remembers-runtime" in (chosen.get("describe") or {}).get("capabilities", [])
+            if missing:
+                ui.say(f'Runtime "{missing}" is missing. Trying {short_name(chosen)}.')
+            if missing or records_launch:
+                return session_runtime(capability, chosen["root"])
         if chosen is not None:
             remember_runtime(package, chosen)
             ui.say("{} will use Lepton Runtime {}. Change it with 'leptron runtime use R --app {}'.".format(
