@@ -248,23 +248,38 @@ class RuntimeFlows(HomeTestCase):
     def applied(self):
         return [call[:2] for call in self.fake.calls if "--yes" in call]
 
+    def test_backup_size_retries_partial_counts_in_podman(self):
+        from leptron import application
+        folder = self.root / ".lepton/backups/com.example.game/save"
+        folder.mkdir(parents=True)
+        item = {"id": "com.example.game/save", "path": str(folder)}
+        with mock.patch("leptron.application.subprocess.run", side_effect=[
+                mock.Mock(returncode=1, stdout=b"4096 partial"),
+                mock.Mock(returncode=0, stdout=b"2345678 complete")]) as run:
+            self.assertEqual(application.backup_size(self.root, item), 2345678)
+            self.assertEqual(run.call_args.args[0][:3], ["podman", "unshare", "du"])
+
     def test_backup_table_keeps_deletable_ids_and_json_details(self):
         ids = ["com.example.game/20261219T140000+0000-" + suffix for suffix in ("abc12345", "abc12346")]
-        backups = [dict(id=key, time="2026-12-19T14:00:00+00:00", reason=reason, runtime={"base_id": "hidden"})
+        backups = [dict(id=key, path=str(self.root / ".lepton/backups" / key), time="2026-12-19T14:00:00+00:00", reason=reason, runtime={"base_id": "hidden"})
                    for key, reason in zip(ids, ("manual backup", "before migration"))]
+        folder = Path(backups[0]["path"])
+        folder.mkdir(parents=True)
+        (folder / "save").write_bytes(os.urandom(2_000_000))
         with mock.patch("leptron.runtime.call", return_value={"status": "ok", "result": {"backups": backups}}) as call:
             code, out, err = self.main("profile", "backups", "com.example.game")
             self.assertEqual(code, 0, err)
             self.assertEqual(call.call_args.args[1][-2:], ["--package", "com.example.game"])
-            self.assertEqual(out.splitlines()[:3], ["Backup ID\tKind\tCreated (UTC)",
-                ids[0] + "\tManual\t2026-12-19 14:00", ids[1] + "\tMigration\t2026-12-19 14:00"])
+            self.assertEqual(out.splitlines()[:3], ["Backup ID\tKind\tSize\tCreated (UTC)",
+                ids[0] + "\tManual\t2.0 MB\t2026-12-19 14:00", ids[1] + "\tMigration\t?\t2026-12-19 14:00"])
             self.assertNotIn("hidden", out)
             self.assertIn("leptron profile delete-backup BACKUP_ID", out)
             with mock.patch("leptron.cli.sys.stdout") as terminal:
                 from leptron import cli
                 terminal.isatty.return_value = True
                 with mock.patch("shutil.get_terminal_size", return_value=os.terminal_size((70, 24))):
-                    narrow = cli.backup_list_text({"backups": backups})
+                    narrow = cli.backup_list_text({"backups": [dict(row, size=2000000) for row in backups]})
+                self.assertIn("2.0 MB", narrow)
                 for key in ids:
                     self.assertIn(key, narrow)
             code, out, err = self.main("profile", "backups", "--json")

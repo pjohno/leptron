@@ -266,6 +266,30 @@ def library_overlap(first, second):
     return first == second or first in second.parents or second in first.parents
 
 
+def backup_size(root, item):
+    """Allocated bytes for one Library backup, or None if the count is incomplete."""
+    path = Path(item.get("path") or "")
+    base = root / ".lepton/backups"
+    try:
+        if (path.parent.parent != base or path.resolve(strict=True) != path
+                or str(path.relative_to(base)) != item.get("id") or not path.is_dir()):
+            return None
+    except (OSError, RuntimeError, ValueError):
+        return None
+
+    # Android files owned by subordinate IDs may need Podman's user namespace.
+    for prefix in ([], ["podman", "unshare"]):
+        try:
+            result = subprocess.run(prefix + ["du", "-sx", "-B1", "--", str(path)],
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, timeout=60)
+            if result.returncode == 0:
+                return int(result.stdout.split()[0])
+        except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
+            return None
+    return None
+
+
 def profiles(args):
     action = args.profile_command
     if action == "list":
@@ -367,7 +391,11 @@ def profiles(args):
         raise transactions.Refusal("confirmation-required", "Preview this reset and confirm the returned digest.")
     if getattr(args, "expect", None) and action in {"copy", "reset", "backup", "restore", "delete-backup", "migrate"}:
         command.extend(["--expect", args.expect])
-    return require_ok(runtime.call(tool, command, 1800))
+    result = require_ok(runtime.call(tool, command, 1800))
+    if action == "backups" and not args.json:
+        result = dict(result, backups=[dict(item, size=backup_size(library_root, item))
+                                       for item in result.get("backups", [])])
+    return result
 
 
 def maintain(args, action):

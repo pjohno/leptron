@@ -1165,20 +1165,22 @@ def backup_list_text(result):
 
     kinds = {"manual backup": "Manual", "before migration": "Migration",
              "replaced by import": "Import", "replaced by restore": "Restore"}
-    rows = [("Backup ID", "Kind", "Created (UTC)")]
+    rows = [("Backup ID", "Kind", "Size", "Created (UTC)")]
     for item in result.get("backups", []):
         reason = safe_text(item.get("reason") or "-")
         stamp = safe_text(item.get("time") or "-")[:16].replace("T", " ")
-        rows.append((safe_text(item.get("id") or "-"), kinds.get(reason, reason), stamp))
+        size = item.get("size")
+        display = "?" if size is None else "<1 MB" if 0 < size < 1000000 else ui.size(size)
+        rows.append((safe_text(item.get("id") or "-"), kinds.get(reason, reason), display, stamp))
     if len(rows) == 1:
         return "No App Profile backups."
     # The ID already includes the timestamp. On narrow terminals drop the
     # duplicate date before sacrificing a single character of a copyable ID.
     if sys.stdout.isatty():
         width = shutil.get_terminal_size((100, 24)).columns
-        if sum(max(map(len, column)) for column in zip(*rows)) + 6 > width:
-            rows = [row[:2] for row in rows]
-    lines = ui.columns(rows, whole=(0,))
+        if sum(max(map(len, column)) for column in zip(*rows)) + 9 > width:
+            rows = [row[:3] for row in rows]
+    lines = ui.columns(rows, whole=(0, 2))
     lines += ["", "Delete a backup with 'leptron profile delete-backup BACKUP_ID'."]
     return "\n".join(lines)
 
