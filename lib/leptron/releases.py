@@ -25,7 +25,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
 import tempfile
 import time
 import urllib.error
@@ -33,6 +32,7 @@ import urllib.parse
 import urllib.request
 
 import leptron
+from leptron.release_signature import ReleaseError, valid_ssh_signature
 
 REPOSITORY = "pjohno/lepton-x86_64"
 API = "https://api.github.com/repos/%s/releases?per_page=100" % REPOSITORY
@@ -49,15 +49,6 @@ SIGNATURE_LIMIT = 16384
 _IDENT = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
 TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(%s(?:\.%s)*))?" % (_IDENT, _IDENT))
 SHA256_LINE = re.compile(r"([0-9a-f]{64}) [ *](\S+)")
-
-
-class ReleaseError(Exception):
-    """A problem to explain; nothing was installed. `reason` is stable."""
-
-    def __init__(self, reason, message):
-        super().__init__(message)
-        self.reason = reason
-        self.message = message
 
 
 class RateLimitError(ReleaseError):
@@ -322,20 +313,6 @@ def release_keys(keys=None):
     except OSError:
         return None
     return path if any(l.strip() and not l.lstrip().startswith("#") for l in lines) else None
-
-
-def valid_ssh_signature(manifest, signature, keys, signer, namespace):
-    """Verify a detached OpenSSH signature with the caller's trust configuration."""
-    keygen = shutil.which("ssh-keygen")
-    if not keygen:
-        raise ReleaseError("no-ssh-keygen", "Checking a release signature needs ssh-keygen (OpenSSH). "
-                           "Nothing was installed.")
-    with open(str(manifest), "rb") as data:
-        result = subprocess.run([keygen, "-Y", "verify", "-f", str(keys), "-I", signer,
-                                 "-n", namespace, "-s", str(signature)],
-                                stdin=data, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                universal_newlines=True)
-    return result.returncode == 0
 
 
 def verify_signature(manifest, signature, keys):

@@ -752,3 +752,219 @@ class Purge(Installer):
         refused = call("install", file, "--accept-unverified", check=3)
         self.assertIn("unreadable APK or OBB data", refused["message"])
         self.assertEqual(inventory(root), before)
+
+
+class Transactions(Installer):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        tree = cls.dist / "tree"
+        cls.broken = cls.dist / "broken"
+        launcher = tree / "bin/leptron"
+        original = launcher.read_bytes()
+        launcher.write_text("#!/bin/sh\nexit 1\n")
+        build(tree, cls.broken, V2)
+        launcher.write_bytes(original)
+
+    def test_failed_probe_restores_both_links_and_command(self):
+        self.install()
+        self.install(version=V3)
+        before = inventory(self.home)
+        result = json.loads(self.install("--json", version=V2, dist=self.broken, check=3))
+        self.assertEqual(result["status"], "refused")
+        self.assertFalse(result["recovery_required"])
+        self.assertEqual(inventory(self.home), before)
+        self.assertEqual(self.installed_version(), V3)
+
+    def test_recovery_before_and_after_commit(self):
+        for point in ("after-prepare", "after-move", "after-previous", "after-swap",
+                      "after-validation", "after-commit", "after-link", "after-completions"):
+            with self.subTest(point=point):
+                self.reset_home()
+                self.install()
+                self.install(version=V2)
+                env = dict(self.env, LEPTRON_TEST_FAIL_AT=point)
+                self.install(version=V3, env=env, check=70)
+                result = json.loads(self.install("--recover", "--json"))
+                committed = point in ("after-commit", "after-link", "after-completions")
+                self.assertEqual(result["state"], "completed" if committed else "restored")
+                self.assertEqual(result["previous_version"], V2 if committed else V1)
+                self.assertEqual(self.installed_version(), V3 if committed else V2)
+                self.assertFalse(result["recovery_required"])
+                self.assertEqual(json.loads(self.install("--recover", "--json"))["state"], "idle")
+
+    def test_interrupted_reinstall_preserves_original(self):
+        self.install()
+        before = inventory(self.home)
+        self.install("--reinstall", dist=self.rebuilt, env=dict(self.env, LEPTRON_TEST_FAIL_AT="after-swap"), check=70)
+        self.install("--recover")
+        self.assertEqual(inventory(self.home), before)
+
+    def test_interrupted_rollback_and_broken_active_cli(self):
+        for point in ("after-previous", "after-swap", "after-commit"):
+            with self.subTest(point=point):
+                self.reset_home()
+                self.install()
+                self.install(version=V2)
+                self.install("--rollback", env=dict(self.env, LEPTRON_TEST_FAIL_AT=point), check=70)
+                self.install("--prune", check=3)
+                self.install("--rollback", check=3)
+                self.install("--recover", script=self.data / "current/install.sh")
+                self.assertEqual(self.installed_version(), V1 if point == "after-commit" else V2)
+        active = self.data / "current/bin/leptron"
+        active.chmod(0o700)
+        active.write_text("#!/bin/sh\nexit 1\n")
+        result = json.loads(self.install("--rollback", "--json", script=self.data / "current/install.sh"))
+        self.assertEqual(result["state"], "rolled-back")
+        self.assertEqual(self.installed_version(), V2)
+        self.install("--rollback", check=3)
+        self.assertEqual(self.installed_version(), V2)
+
+    def test_recovery_preserves_changed_command_owner(self):
+        self.install(env=dict(self.env, LEPTRON_TEST_FAIL_AT="after-commit"), check=70)
+        self.command.parent.mkdir(parents=True, exist_ok=True)
+        self.command.write_text("new owner")
+        self.install("--recover")
+        self.assertEqual(self.command.read_text(), "new owner")
+        self.install("--rollback", check=3)
+
+    def test_unknown_links_and_invalid_journal_fail_closed(self):
+        self.install()
+        (self.data / "previous").symlink_to("../something-else")
+        self.install("--rollback", check=3)
+        self.install(version=V2, check=3)
+        (self.data / "install-transaction.json").write_text("{}")
+        self.install("--recover", check=3)
+        self.assertEqual(self.installed_version(), V1)
+
+
+@unittest.skipUnless(shutil.which("ssh-keygen"), "needs OpenSSH")
+class TrustedInstaller(Installer):
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.signed = cls.dist / "signed"
+        tree = cls.dist / "tree"
+        cls.keys = [cls.dist / name for name in ("first", "second")]
+        for key in cls.keys:
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+        cls.public = [key.with_suffix(".pub").read_text().split()[1] for key in cls.keys]
+        (tree / "keys/leptron_allowed_signers").write_text(
+            "".join(f"leptron-release ssh-ed25519 {k}\n" for k in cls.public))
+        for version, key in zip((V1, V2, V3), (cls.keys[1], cls.keys[1], cls.keys[0])):
+            subprocess.run([sys.executable, "-I", "-B", str(tree / "scripts/build-dist.py"),
+                            "--version", version, "--out", str(cls.signed), "--signing-key", str(key)],
+                           check=True, stdout=subprocess.DEVNULL)
+
+    def setUp(self):
+        super().setUp()
+        self.anchor = self.data / "release-trust/anchor.json"
+        self.history = self.home / ".local/state/leptron/release-trust/history.json"
+
+    def enrol(self, **kwargs):
+        self.install("--bootstrap-trust", dist=self.signed, **kwargs)
+
+    def test_development_to_trusted_is_explicit(self):
+        self.install()
+        self.assertFalse(self.anchor.exists())
+        self.install("--bootstrap-trust", version=V2, check=3)
+        self.install("--bootstrap-trust", version=V2, dist=self.signed)
+        self.assertEqual(self.installed_version(), V2)
+        self.install("--rollback", check=3)
+        self.install("--bootstrap-trust", dist=self.signed, version=V3, check=3)
+        self.install("--reinstall", version=V3, check=3)
+        self.assertEqual(self.installed_version(), V2)
+
+    def test_bootstrap_interruption(self):
+        for point in ("after-validation", "after-commit", "after-trust-marker",
+                      "after-trust-history", "after-trust-anchor"):
+            with self.subTest(point=point):
+                self.reset_home()
+                self.enrol(env=dict(self.env, LEPTRON_TEST_FAIL_AT=point), check=70)
+                result = json.loads(self.install("--recover", "--json"))
+                if point == "after-validation":
+                    self.assertEqual(result["state"], "restored")
+                    self.assertFalse(self.anchor.exists())
+                    continue
+                self.assertEqual(result["state"], "completed")
+                self.assertEqual(self.installed_version(), V1)
+                self.assertEqual(json.loads(self.anchor.read_text())["generation"], 1)
+                self.assertEqual(len(json.loads(self.history.read_text())), 1)
+
+    def test_established_trust_loss_is_not_new_installation(self):
+        self.enrol()
+        self.install(dist=self.signed, version=V2)
+        for path in (self.anchor, self.history):
+            original = path.read_bytes()
+            for bad in (b"{}", None):
+                if bad is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(bad)
+                for args in (("--recover",), ("--rollback",), ("--bootstrap-trust",), ()):
+                    self.assertNotEqual(self.run_installer(*args, dist=self.signed)[0], 0)
+                self.assertEqual(self.installed_version(), V2)
+                path.write_bytes(original)
+                path.chmod(0o600)
+        self.anchor.unlink()
+        self.history.unlink()
+        self.assertNotEqual(self.run_installer("--bootstrap-trust", dist=self.signed)[0], 0)
+        self.assertFalse(self.anchor.exists())
+
+    def test_signed_policy_interruption_and_rollback(self):
+        from leptron import self_trust as trust
+        self.enrol()
+        self.install(dist=self.signed, version=V2)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            current = trust.load()
+            change = trust.encode(dict(format=1, generation=2, parent=trust.digest(trust.encode(current)),
+                                       keys=[self.public[1]], revoked=[self.public[0]]))
+            signature = subprocess.check_output(["ssh-keygen", "-q", "-Y", "sign", "-n", trust.POLICY_NAMESPACE,
+                                                 "-f", str(self.keys[0])], input=change)
+            write = trust._write
+
+            def stop(path, data):
+                if path == self.anchor:
+                    raise OSError("interrupted")
+                write(path, data)
+
+            with mock.patch.object(trust, "_write", side_effect=stop), self.assertRaises(trust.ReleaseError):
+                trust.advance(change, signature)
+            self.install("--rollback", check=3)
+            result = json.loads(self.install("--recover", "--json", script=self.data / "current/install.sh"))
+            self.assertEqual(result["state"], "trust-completed")
+            self.install("--rollback")
+            self.assertEqual(self.installed_version(), V1)
+            self.assertEqual(trust.load()["revoked"], [self.public[0]])
+            self.install(dist=self.signed, version=V3, check=3)
+            self.assertEqual(self.installed_version(), V1)
+
+    def test_unsupported_target_and_repeated_trusted_install(self):
+        self.enrol()
+        self.install(dist=self.signed, version=V2)
+        before = inventory(self.home)
+        result = json.loads(self.install("--json", dist=self.signed, version=V2))
+        self.assertEqual(result["trust"], "established")
+        self.assertEqual(result["previous_version"], V1)
+        self.assertEqual(inventory(self.home), before)
+        record = self.data / "previous/INSTALL-RECORD.json"
+        record.chmod(0o600)
+        record.write_text(json.dumps(dict(json.loads(record.read_text()), trust_format=0)))
+        result = json.loads(self.install("--rollback", "--json", script=self.data / "previous/install.sh", check=3))
+        self.assertEqual(result["active_version"], V2)
+        self.assertIn("cannot enforce", result["message"])
+
+    def test_rotation_cannot_race_a_pending_installation(self):
+        from leptron import self_trust as trust
+        self.enrol()
+        env = dict(self.env, LEPTRON_TEST_FAIL_AT="after-swap")
+        self.install(dist=self.signed, version=V2, env=env, check=70)
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            with self.assertRaisesRegex(trust.ReleaseError, "recovery"):
+                trust.advance(b"", b"")
+        broken = self.data / "current/bin/leptron"
+        broken.chmod(0o700)
+        broken.write_text("#!/bin/sh\nexit 1\n")
+        result = json.loads(self.install("--recover", "--json", script=self.data / "previous/install.sh"))
+        self.assertEqual(result["state"], "restored")
+        self.assertEqual(self.installed_version(), V1)

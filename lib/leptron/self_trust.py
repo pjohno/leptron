@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Leptron contributors
 """Standalone release trust. Only an explicit trusted initial install may bootstrap."""
+from leptron.release_signature import ReleaseError, valid_ssh_signature
+
+# BEGIN standalone trust core
 import base64
 import contextlib
 import fcntl
@@ -11,9 +14,7 @@ from pathlib import Path
 import stat
 import tempfile
 
-import leptron
-from leptron import paths, releases, self_releases
-from leptron.releases import ReleaseError
+SIGNATURE_LIMIT = 16384
 
 SIGNER = "leptron-release"
 RELEASE_NAMESPACE = "leptron-release"
@@ -60,7 +61,7 @@ def bundled_keys(program):
 
 def verify(data, signature, keys, namespace):
     """Use only exact principals and Ed25519 keys, never candidate signer options."""
-    if not isinstance(signature, bytes) or not 0 < len(signature) <= releases.SIGNATURE_LIMIT:
+    if not isinstance(signature, bytes) or not 0 < len(signature) <= SIGNATURE_LIMIT:
         raise ReleaseError("signature-invalid", "Missing or oversized signature.")
     if (not signature.startswith(b"-----BEGIN SSH SIGNATURE-----\n")
             or not signature.endswith(b"-----END SSH SIGNATURE-----\n")
@@ -71,7 +72,7 @@ def verify(data, signature, keys, namespace):
         message.write_bytes(data)
         sig.write_bytes(signature)
         allowed.write_text("".join(f"{SIGNER} ssh-ed25519 {k}\n" for k in check_keys(keys)), encoding="ascii")
-        if not releases.valid_ssh_signature(message, sig, allowed, SIGNER, namespace):
+        if not valid_ssh_signature(message, sig, allowed, SIGNER, namespace):
             raise ReleaseError("signature-invalid", "Signature not authorised by the current Leptron trust policy.")
 
 
@@ -138,9 +139,9 @@ def _read(path):
 
 
 @contextlib.contextmanager
-def _locked(create=False):
-    root = paths.data_dir() / "release-trust"
-    state = paths.state_dir() / "release-trust"
+def _locked(data_dir, state_dir, create=False):
+    root = Path(data_dir) / "release-trust"
+    state = Path(state_dir) / "release-trust"
     try:
         for folder in (root, state):
             if create:
@@ -158,36 +159,17 @@ def _locked(create=False):
         raise invalid(f"Leptron trust storage is unavailable or damaged ({exc}).") from None
 
 
-def _save(anchor, history, entries, policy):
-    data = encode(entries)
-    if len(data) > MAX_HISTORY:
-        raise invalid("Trust history is too large.")
-    # Any interruption between writes leaves inconsistent records and blocks verification.
-    _write(history, data)
-    _write(anchor, encode({"format": 1, "root": digest(encode(entries[0])),
-                           "generation": policy["generation"], "history": digest(data)}))
+def _anchor(entries):
+    return encode({"format": 1, "root": digest(encode(entries[0])),
+                   "generation": len(entries), "history": digest(encode(entries))})
 
 
-def bootstrap():
-    """First-install hook only. Never called by discovery, verification, upgrade or rollback."""
-    with _locked(create=True) as (anchor, history):
-        if os.path.lexists(anchor) or os.path.lexists(history):
-            raise invalid("Existing trust records cannot be bootstrapped again.")
-        if not self_releases.status()["managed"]:
-            raise invalid("Trust bootstrap requires the active trusted installation.")
-        root = {"format": 1, "generation": 1, "keys": bundled_keys(leptron.PROGRAM), "revoked": []}
-        _save(anchor, history, [root], root)
-        return root
-
-
-def _load(anchor, history):
-    data = _read(history)
+def _replay(data):
     entries = decode(data)
     if not isinstance(entries, list) or not entries or not isinstance(entries[0], dict):
         raise invalid("Invalid trust history.")
     root = {"format": 1, "generation": 1, "keys": check_keys(entries[0].get("keys")), "revoked": []}
-    expected = {"format": 1, "root": digest(encode(root)), "generation": len(entries), "history": digest(data)}
-    if encode(root) != encode(entries[0]) or _read(anchor) != encode(expected):
+    if encode(root) != encode(entries[0]):
         raise invalid("Trust history and installation anchor disagree.")
     current = root
     for entry in entries[1:]:
@@ -198,16 +180,66 @@ def _load(anchor, history):
     return entries, current
 
 
+def _load(anchor, history):
+    if os.path.lexists(anchor.with_name("pending.json")):
+        raise invalid("Interrupted trust change. Run the installer with --recover.")
+    entries, current = _replay(_read(history))
+    if _read(anchor) != _anchor(entries):
+        raise invalid("Trust history and installation anchor disagree.")
+    return entries, current
+
+
+def _finish_trust(anchor, history, initial=None, checkpoint=lambda _: None):
+    """Roll forward only a transaction with a known root and an exact predecessor."""
+    pending = anchor.with_name("pending.json")
+    if initial is not None:
+        # Initial keys are pinned by the committed, explicitly requested install.
+        entries = [{"format": 1, "generation": 1, "keys": check_keys(initial), "revoked": []}]
+        if os.path.lexists(pending):
+            raise invalid("Unexpected policy change during bootstrap.")
+        for path, expected in ((anchor, _anchor(entries)), (history, encode(entries))):
+            if os.path.lexists(path) and _read(path) != expected:
+                raise invalid("Conflicting initial trust state.")
+    elif os.path.lexists(pending):
+        entries, _ = _replay(_read(pending))
+        if (len(entries) < 2 or _read(anchor) not in (_anchor(entries[:-1]), _anchor(entries))
+                or _read(history) not in (encode(entries[:-1]), encode(entries))):
+            raise invalid("Pending policy does not extend the recorded trust state.")
+    else:
+        return _load(anchor, history)[1]
+    _write(history, encode(entries))
+    checkpoint("after-trust-history")
+    _write(anchor, _anchor(entries))
+    checkpoint("after-trust-anchor")
+    if initial is None:
+        pending.unlink()
+    return _load(anchor, history)[1]
+# END standalone trust core
+
+
+from leptron import paths
+
+
 def load():
-    with _locked() as records:
+    with _locked(paths.data_dir(), paths.state_dir()) as records:
         return _load(*records)[1]
 
 
 def advance(data, signature):
-    """Explicitly accept a separately signed policy. Never read policy from a release archive."""
-    with _locked() as records:
-        entries, current = _load(*records)
-        successor = transition(current, data, signature)
-        entries.append({"policy": successor, "signature": signature.decode("ascii")})
-        _save(*records, entries, successor)
-        return successor
+    """Lock in installer order. A pending installation must finish before rotation."""
+    fd = os.open(paths.data_dir(), os.O_DIRECTORY)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        if os.path.lexists(paths.data_dir() / "install-transaction.json"):
+            raise invalid("An installation needs recovery before trust can change.")
+        with _locked(paths.data_dir(), paths.state_dir()) as (anchor, history):
+            entries, current = _load(anchor, history)
+            successor = transition(current, data, signature)
+            entries.append({"policy": successor, "signature": signature.decode("ascii")})
+            proposed = encode(entries)
+            if len(proposed) > MAX_HISTORY:
+                raise invalid("Trust history is too large.")
+            _write(anchor.with_name("pending.json"), proposed)
+            return _finish_trust(anchor, history)
+    finally:
+        os.close(fd)

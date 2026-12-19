@@ -22,7 +22,7 @@ import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
-from leptron import releases, self_auth, self_releases, self_trust
+from leptron import release_signature, releases, self_auth, self_releases, self_trust
 
 SHIPPED_DIRS = ("bin", "lib", "docs", "keys", "LICENSES")
 SHIPPED_FILES = ("VERSION", "LICENSE", "PROVENANCE.md", "README.md", "INSTALL.md", "CHANGELOG.md")
@@ -150,6 +150,20 @@ def tar_bytes(version, files, epoch):
 def installer(version, digest):
     preamble = (ROOT / "scripts/install-preamble.sh").read_text(encoding="utf-8")
     program = (ROOT / "lib/leptron/installer.py").read_text(encoding="utf-8")
+    # Keep recovery independent of the active CLI. Embed the same trust code
+    # used by the client, never import installed or staged code for verification.
+    core = Path(self_trust.__file__).read_text(encoding="utf-8")
+    core = core.split("# BEGIN standalone trust core")[1].split("# END standalone trust core")[0]
+    embedded = Path(release_signature.__file__).read_text(encoding="utf-8") + core
+    before, rest = program.split("# BEGIN embedded dependencies")
+    _, after = rest.split("# END embedded dependencies")
+    program = before + embedded + after
+    keyfile = ROOT / self_trust.KEY_FILE
+    keys = []
+    if keyfile.exists() and any(line.strip() and not line.lstrip().startswith("#")
+                                for line in keyfile.read_text().splitlines()):
+        keys = self_trust.bundled_keys(ROOT)
+    program = program.replace("BOOTSTRAP_KEYS = []", "BOOTSTRAP_KEYS = " + repr(keys))
     for placeholder in ('VERSION = "__LEPTRON_VERSION__"', 'ARCHIVE_SHA256 = "__LEPTRON_ARCHIVE_SHA256__"'):
         if program.count(placeholder) != 1:
             raise SystemExit("build-dist: installer.py lacks " + placeholder)

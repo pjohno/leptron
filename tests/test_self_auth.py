@@ -40,7 +40,8 @@ class Authentication(HomeTestCase):
         self.bundle = folder / trust.KEY_FILE
         self.bundle.parent.mkdir()
         self.bundle.write_text(self.line(self.first))
-        self.root = trust.bootstrap()
+        with trust._locked(paths.data_dir(), paths.state_dir(), create=True) as records:
+            self.root = trust._finish_trust(*records, trust.bundled_keys(folder))
         self.anchor = paths.data_dir() / "release-trust/anchor.json"
         self.history = paths.state_dir() / "release-trust/history.json"
         self.files = {"archive": b"synthetic archive", "installer": b"never execute this"}
@@ -121,16 +122,12 @@ class Authentication(HomeTestCase):
         self.assertNotIn("archive", self.requests)
         self.assertEqual(trust.load(), self.root)
 
-    def test_wrong_identity_and_unmanaged_bootstrap(self):
+    def test_wrong_identity_and_conflicting_bootstrap(self):
         self.bundle.write_text(self.line(self.first).replace("leptron-release", "lepton-release"))
         with self.assertRaises(releases.ReleaseError):
             trust.bundled_keys(leptron.PROGRAM)
-        with self.assertRaises(releases.ReleaseError):
-            trust.bootstrap()
-        self.anchor.unlink()
-        self.history.unlink()
-        with mock.patch.object(leptron, "PROGRAM", ROOT), self.assertRaises(releases.ReleaseError):
-            trust.bootstrap()
+        with self.assertRaises(releases.ReleaseError), trust._locked(paths.data_dir(), paths.state_dir()) as records:
+            trust._finish_trust(*records, [self.public(self.second)])
 
     def test_signed_but_malformed_manifests(self):
         valid = self.files["manifest"]
@@ -210,8 +207,8 @@ class Authentication(HomeTestCase):
                 else:
                     path.write_bytes(data)
                 self.refuse("trust-invalid")
-                with self.assertRaises(releases.ReleaseError):
-                    trust.bootstrap()
+                with self.assertRaises(releases.ReleaseError), trust._locked(paths.data_dir(), paths.state_dir()) as records:
+                    trust._finish_trust(*records)
                 path.write_bytes(valid)
                 path.chmod(0o600)
         self.assertEqual(self.requests, [])
@@ -227,6 +224,9 @@ class Authentication(HomeTestCase):
         with mock.patch.object(trust, "_write", side_effect=interrupt), self.assertRaises(releases.ReleaseError):
             self.rotate()
         self.refuse("trust-invalid")
+        with trust._locked(paths.data_dir(), paths.state_dir()) as records:
+            self.assertEqual(trust._finish_trust(*records)["generation"], 2)
+        self.refuse("signature-invalid")
 
     def test_signed_history_reverified_even_with_matching_local_digest(self):
         self.rotate()

@@ -28,8 +28,8 @@ sh leptron-VERSION.install.sh
 - The program goes to `~/.local/share/leptron/versions/VERSION/` and is
   read-only. `~/.local/share/leptron/current` points to the version in use.
 - An upgrade installs the new version beside the old one, then switches
-  `current` in one step. If the installer stops halfway, the old version
-  keeps working, and running the installer again completes the upgrade.
+  `current` atomically. The installer checks the active CLI before committing.
+  Use `--recover` after interruption or repeat the install to recover first.
 - The command is `~/.local/bin/leptron`. If that file already exists and is
   not Leptron's, the installer leaves it as it is and tells you how to run
   Leptron instead:
@@ -43,13 +43,47 @@ sh leptron-VERSION.install.sh
 If `~/.local/bin` is not on your `PATH`, log in again, or run
 `~/.local/bin/leptron` by its full path.
 
+## Recovery and transaction results
+
+Keep a trusted copy of the standalone installer available. The following
+commands also work with the retained `install.sh` in an intact version folder.
+Recovery and rollback need no archive, working active CLI, network or runtime.
+
+```sh
+sh leptron-VERSION.install.sh --recover --json
+sh leptron-VERSION.install.sh --rollback --json
+```
+
+Run recovery with the same HOME and XDG paths as the original operation.
+The private `install-transaction.json` in Leptron's data folder records the
+original links, target, staging directory, command plan and commit decision.
+Before commit, recovery restores the original links and any replaced build.
+After commit, recovery finishes trust enrolment, command integration and
+completions. A changed command owner is preserved. Recovery refuses conflicting
+records. Resolve an interruption before requesting another rollback, prune
+or removal. A same-version replacement requires Linux directory exchange
+support and does not provide a second rollback slot for that version.
+
+`--json` emits one object with `status`, `operation` and `message`. Locked
+operations report `active_version`, `previous_version` and `recovery_required`.
+Activation includes a transaction ID and target version. Recovery reports
+`idle`, `restored`, `completed` or `trust-completed` as its state. A failed probe
+reports cancellation when restoration succeeds. Exit codes are 0 for success,
+1 for error, 2 for usage, 3 for refusal and 4 for contention. If the process
+was killed, check with `--recover` before retrying. In particular, repeating a
+completed rollback would switch the versions again.
+
 ## Roll back
 
 ```
 sh ~/.local/share/leptron/current/install.sh --rollback
 ```
 
-This returns to the version that was current before the last upgrade.
+This explicitly requests a local switch to the previous recorded build.
+The installer checks that build and its manifest, then probes the active
+CLI. Enrolled installations also require support for the current trust
+format and a signature authorised by the current policy. A previous folder
+can be present but ineligible, for example after its signing key was revoked.
 Running it again goes forward again. `--prune` removes any version other
 than the current and previous ones.
 
@@ -128,8 +162,28 @@ The release signer and namespace are both `leptron-release`.
 
 The internal verifier uses the persistent policy of the trusted installation.
 It ignores any keys in the download. Discovery still reads metadata only.
-The installer does not yet initialise the policy or perform authenticated
-self-updates. For isolated tests run `python3 tests/run-tests.py -k test_self_auth`.
+The ordinary unsigned development workflow remains available in an
+unenrolled installation. For the first trusted installation or an explicit
+transition from a development build, verify the signed distribution and
+bootstrap key list independently **before running any installer code**.
+Then use `sh leptron-VERSION.install.sh --bootstrap-trust` with all four
+assets together. If replacing an existing same-version development build,
+also specify `--reinstall`. The installer embeds the public keys from the
+build source. This opt-in commits the initial policy only after successful
+activation. No production keys are configured in this checkout.
+
+After enrolment, ordinary upgrades and reinstallations always require the
+signed archive and script under the established policy. An ordinary uninstall
+retains the trust requirement. Keep development testing in a separate home.
+Never delete trust records to fix an error. The marker `trust-required`
+and anchor live under Leptron's XDG data directory. The signed history is
+under its XDG state directory. A pending signed policy can be completed by
+`--recover` only if its chain and prior records agree. Damaged trust records
+without matching recovery evidence require independent intervention.
+Software rollback never replaces policy history. Restoring all local trust
+records together is outside this protection.
+
+For isolated tests run `python3 tests/run-tests.py -k test_self_auth`.
 Tests require OpenSSH signature support and use synthetic assets.
 
 ## End-user requirements and SteamOS
