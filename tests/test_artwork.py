@@ -107,6 +107,21 @@ class Extractor(HomeTestCase):
                                 capture_output=True, text=True, timeout=60)
         self.assertNotEqual(result.returncode, 0)
 
+    def test_oversized_asset_pack_is_skipped_but_base_limit_still_applies(self):
+        from leptron import artwork
+        apkm = self.work / "game.apkm"
+        with zipfile.ZipFile(apkm, "w", compression=zipfile.ZIP_DEFLATED) as out:
+            out.write(FIXTURES / "adaptive.apk", "base.apk")
+            out.writestr("split_UnityDataAssetPack.apk", bytes(8193))
+            out.write(FIXTURES / "png.apk", "split_config.xxxhdpi.apk")
+        with mock.patch.object(artwork, "MAX_SPLIT_APK", 8192):
+            base, splits = artwork.unpack_apkm(apkm, self.work / "in")
+            self.assertEqual(base.read_bytes(), (FIXTURES / "adaptive.apk").read_bytes())
+            self.assertEqual([p.read_bytes() for p in splits], [(FIXTURES / "png.apk").read_bytes()])
+        with mock.patch.object(artwork, "MAX_SPLIT_APK", 4096):
+            with self.assertRaisesRegex(artwork.ArtworkError, "base.apk .*too large"):
+                artwork.unpack_apkm(apkm, self.work / "limited")
+
     def test_python_rendering_is_cached_and_reads_apkm(self):
         from leptron import artwork
         cache = self.home / ".cache"

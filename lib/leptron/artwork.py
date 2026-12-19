@@ -188,6 +188,10 @@ def unpack_apkm(source, folder):
             if "/" in name or not name.lower().endswith(".apk"):
                 continue
             if info.file_size > MAX_SPLIT_APK:
+                # Large game asset packs need not block the base icon or
+                # artwork in smaller density splits. Never unpack them.
+                if name != "base.apk":
+                    continue
                 raise ArtworkError("{} in {} is too large to read artwork from.".format(name, source.name))
             target = folder / ("base.apk" if name == "base.apk" else "split-{}.apk".format(index))
             with archive.open(info) as data, target.open("xb") as out:

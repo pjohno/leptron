@@ -3,6 +3,11 @@
 Leptron uses semantic versioning. Builds before the first release are
 `0.1.0-dev.N`.
 
+## 0.1.0-dev.23 (unreleased)
+
+- Skip oversized optional game asset packs when reading APKM artwork so
+  the base icon and smaller resource splits remain available.
+
 ## 0.1.0-dev.22 (unreleased)
 
 - Let supporting Runtimes save the app preference after a successful launch
