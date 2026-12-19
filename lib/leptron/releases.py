@@ -324,19 +324,24 @@ def release_keys(keys=None):
     return path if any(l.strip() and not l.lstrip().startswith("#") for l in lines) else None
 
 
-def verify_signature(manifest, signature, keys):
-    """Raise unless signature is a valid lepton-release signature of manifest
-    by a key in keys. An invalid signature is always refused."""
+def valid_ssh_signature(manifest, signature, keys, signer, namespace):
+    """Verify a detached OpenSSH signature with the caller's trust configuration."""
     keygen = shutil.which("ssh-keygen")
     if not keygen:
         raise ReleaseError("no-ssh-keygen", "Checking a release signature needs ssh-keygen (OpenSSH). "
                            "Nothing was installed.")
     with open(str(manifest), "rb") as data:
-        result = subprocess.run([keygen, "-Y", "verify", "-f", str(keys), "-I", SIGNER,
-                                 "-n", SIGNATURE_NAMESPACE, "-s", str(signature)],
+        result = subprocess.run([keygen, "-Y", "verify", "-f", str(keys), "-I", signer,
+                                 "-n", namespace, "-s", str(signature)],
                                 stdin=data, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 universal_newlines=True)
-    if result.returncode != 0:
+    return result.returncode == 0
+
+
+def verify_signature(manifest, signature, keys):
+    """Raise unless signature is a valid lepton-release signature of manifest
+    by a key in keys. An invalid signature is always refused."""
+    if not valid_ssh_signature(manifest, signature, keys, SIGNER, SIGNATURE_NAMESPACE):
         raise ReleaseError("signature-invalid", "The release's signature is not valid, so it may not come from "
                            "the Lepton project. Leptron deleted the download and changed nothing.")
 

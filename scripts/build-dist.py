@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Leptron contributors
 """Build Leptron's distribution: leptron-VERSION.tar.gz, its .sha256 and
-leptron-VERSION.install.sh (the installer, which knows the archive's sha256).
+leptron-VERSION.install.sh and optionally a detached OpenSSH .sha256.sig.
 
 The archive holds leptron-VERSION/ with the program (bin/, lib/) including a static native APK reader, its
 documents and MANIFEST.sha256. It is reproducible: entries are sorted,
@@ -15,16 +15,17 @@ import io
 import json
 import os
 from pathlib import Path
-import re
 import struct
 import subprocess
 import sys
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+from leptron import releases, self_auth, self_releases, self_trust
+
 SHIPPED_DIRS = ("bin", "lib", "docs", "keys", "LICENSES")
 SHIPPED_FILES = ("VERSION", "LICENSE", "PROVENANCE.md", "README.md", "INSTALL.md", "CHANGELOG.md")
-VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$")
 DEFAULT_EPOCH = 1767225600  # 2026-01-01T00:00:00Z
 
 
@@ -157,29 +158,54 @@ def installer(version, digest):
     return preamble.replace("__LEPTRON_VERSION__", version) + program
 
 
+def sign(data, key):
+    """Sign only with an explicitly selected release key, then verify against the trusted source."""
+    keys = self_trust.bundled_keys(ROOT)
+    signature = subprocess.check_output(
+        ["ssh-keygen", "-Y", "sign", "-q", "-f", str(key.resolve()), "-n", self_trust.RELEASE_NAMESPACE],
+        input=data)
+    self_trust.verify(data, signature, keys, self_trust.RELEASE_NAMESPACE)
+    return signature
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", default=str(ROOT / "dist"), help="output folder (default: dist/)")
     parser.add_argument("--version", help="build as this version instead of VERSION's (for tests)")
+    parser.add_argument("--signing-key", type=Path, help="sign the release with an external OpenSSH key")
     args = parser.parse_args()
     version = args.version or (ROOT / "VERSION").read_text(encoding="utf-8").strip()
-    if not VERSION_PATTERN.match(version):
-        parser.error("not a version: {}".format(version))
+    names = self_releases.asset_names(version)
+    if args.signing_key and args.signing_key.resolve().is_relative_to(ROOT):
+        parser.error("keep signing keys outside the source tree")
     epoch = int(os.environ.get("SOURCE_DATE_EPOCH", DEFAULT_EPOCH))
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     data = tar_bytes(version, sorted(shipped(version) + extractor_files()), epoch)
     digest = hashlib.sha256(data).hexdigest()
-    name = "leptron-{}.tar.gz".format(version)
-    (out / name).write_bytes(data)
-    (out / (name + ".sha256")).write_text("{}  {}\n".format(digest, name))
-    script = out / "leptron-{}.install.sh".format(version)
-    script.write_text(installer(version, digest))
+    archive, script = out / names["archive"], out / names["installer"]
+    manifest, signature = out / names["manifest"], out / names["signature"]
+    script_data = installer(version, digest).encode("utf-8")
+    checksums = self_auth.manifest_bytes(names, {archive.name: digest,
+                                               script.name: hashlib.sha256(script_data).hexdigest()})
+    signed = sign(checksums, args.signing_key) if args.signing_key else None
+    # A rebuild must never leave an older signature beside new bytes.
+    signature.unlink(missing_ok=True)
+    for path, content in ((archive, data), (script, script_data), (manifest, checksums)):
+        if path.is_symlink():
+            parser.error(f"refusing to write through a link: {path}")
+        path.write_bytes(content)
     script.chmod(0o755)
-    print("{}\n{}\n{}".format(out / name, out / (name + ".sha256"), script))
+    print("{}\n{}\n{}".format(archive, manifest, script))
+    if signed:
+        signature.write_bytes(signed)
+        print(signature)
     print("sha256 {}".format(digest))
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (releases.ReleaseError, subprocess.CalledProcessError, OSError) as exc:
+        sys.exit(f"build-dist: {exc}")

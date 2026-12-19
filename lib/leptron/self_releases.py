@@ -49,6 +49,14 @@ def malformed(message):
     return ReleaseError("malformed-response", "Invalid Leptron release information. " + message)
 
 
+def asset_names(version):
+    if not isinstance(version, str) or len(version) > 127 or not releases.TAG.fullmatch("v" + version):
+        raise ReleaseError("version", "Invalid Leptron release version.")
+    base = "leptron-" + version
+    return {"archive": base + ".tar.gz", "installer": base + ".install.sh",
+            "manifest": base + ".tar.gz.sha256", "signature": base + ".tar.gz.sha256.sig"}
+
+
 def candidate(item):
     if not isinstance(item, dict) or type(item.get("draft")) is not bool:
         raise malformed("Expected a release with a draft flag.")
@@ -68,9 +76,7 @@ def candidate(item):
     except ValueError:
         raise malformed(f"{tag} has an invalid publication date.") from None
 
-    base = "leptron-" + tag[1:]
-    expected = {base + suffix for suffix in
-                (".install.sh", ".tar.gz", ".tar.gz.sha256", ".tar.gz.sha256.sig")}
+    expected = set(asset_names(tag[1:]).values())
     assets = item.get("assets")
     if not isinstance(assets, list):
         raise malformed(f"{tag} has no asset list.")

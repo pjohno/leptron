@@ -1,0 +1,276 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Leptron contributors
+"""Ephemeral release keys, offline asset responses and an isolated installation."""
+import contextlib
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import shutil
+import subprocess
+import tarfile
+import unittest
+from unittest import mock
+
+from support import HomeTestCase, ROOT
+import leptron
+from leptron import paths, releases, self_auth as auth, self_releases, self_trust as trust
+
+
+@unittest.skipUnless(shutil.which("ssh-keygen"), "needs OpenSSH")
+class Authentication(HomeTestCase):
+    def setUp(self):
+        super().setUp()
+        self.version = "0.1.0-dev.25"
+        self.names = self_releases.asset_names(self.version)
+        patch = mock.patch.dict(os.environ, self.env, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        folder = paths.versions_dir() / leptron.__version__
+        (folder / "bin").mkdir(parents=True)
+        (folder / "bin/leptron").touch()
+        (folder / "VERSION").write_text(leptron.__version__)
+        (folder / "INSTALL-RECORD.json").write_text(json.dumps({"version": leptron.__version__}))
+        paths.current_link().symlink_to("versions/" + leptron.__version__)
+        program = mock.patch.object(leptron, "PROGRAM", folder)
+        program.start()
+        self.addCleanup(program.stop)
+        self.first, self.second = self.key("first"), self.key("second")
+        self.bundle = folder / trust.KEY_FILE
+        self.bundle.parent.mkdir()
+        self.bundle.write_text(self.line(self.first))
+        self.root = trust.bootstrap()
+        self.anchor = paths.data_dir() / "release-trust/anchor.json"
+        self.history = paths.state_dir() / "release-trust/history.json"
+        self.files = {"archive": b"synthetic archive", "installer": b"never execute this"}
+        self.sign_files()
+        self.requests = []
+
+    def key(self, name):
+        key = self.work / name
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
+        return key
+
+    def public(self, key):
+        return key.with_suffix(".pub").read_text().split()[1]
+
+    def line(self, key):
+        return f"leptron-release ssh-ed25519 {self.public(key)}\n"
+
+    def sign(self, key, data, namespace="leptron-release"):
+        return subprocess.check_output(["ssh-keygen", "-Y", "sign", "-q", "-n", namespace, "-f", str(key)],
+                                       input=data)
+
+    def sign_files(self, key=None):
+        data = "".join(hashlib.sha256(self.files[k]).hexdigest() + "  " + self.names[k] + "\n"
+                       for k in ("archive", "installer")).encode()
+        self.files.update(manifest=data, signature=self.sign(key or self.first, data))
+
+    def release(self):
+        tag = "v" + self.version
+        url = f"https://github.com/pjohno/leptron/releases/download/{tag}/"
+        return dict(tag_name=tag, draft=False, prerelease=True, published_at="2026-12-19T12:30:00Z",
+                    assets=[dict(name=self.names[k], state="uploaded", size=len(v),
+                                 browser_download_url=url + self.names[k]) for k, v in self.files.items()])
+
+    def _open(self, url, accept):
+        name = url.split("/")[-1]
+        kind = next(k for k, v in self.names.items() if name == v)
+        self.requests.append(kind)
+        return io.BytesIO(self.files[kind])
+
+    def refuse(self, reason, release=None):
+        with self.assertRaises(releases.ReleaseError) as exc:
+            with auth.stage(release or self.release(), self):
+                self.fail("Unauthenticated release reached the caller")
+        self.assertEqual(exc.exception.reason, reason)
+
+    def test_verified_private_stage_and_recheck(self):
+        with auth.stage(self.release(), self) as result:
+            self.assertEqual(self.requests, ["manifest", "signature", "archive", "installer"])
+            self.assertEqual(result.directory.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(result.archive.read_bytes(), self.files["archive"])
+            report = json.loads(json.dumps(result.as_dict()))
+            self.assertEqual(report["authentication"], "verified")
+            self.assertEqual(report["trust_generation"], 1)
+            self.assertEqual(report["sha256"][result.installer.name], releases.sha256_file(result.installer))
+            result.archive.write_bytes(b"changed after staging")
+            with self.assertRaises(releases.ReleaseError):
+                result.recheck()
+        self.assertFalse(result.directory.exists())
+
+    def test_wrong_namespace_and_missing_signature(self):
+        self.files["signature"] = self.sign(self.first, self.files["manifest"], "lepton-release")
+        self.refuse("signature-invalid")
+        self.assertEqual(self.requests, ["manifest", "signature"])
+        del self.files["signature"]
+        self.refuse("malformed-response")
+
+    def test_candidate_cannot_supply_trust(self):
+        data = self.line(self.second).encode()
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w:gz") as archive:
+            info = tarfile.TarInfo("leptron-" + self.version + "/" + trust.KEY_FILE)
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+        self.files["archive"] = out.getvalue()
+        self.sign_files(self.second)
+        self.bundle.write_bytes(data)
+        self.refuse("signature-invalid")
+        self.assertNotIn("archive", self.requests)
+        self.assertEqual(trust.load(), self.root)
+
+    def test_wrong_identity_and_unmanaged_bootstrap(self):
+        self.bundle.write_text(self.line(self.first).replace("leptron-release", "lepton-release"))
+        with self.assertRaises(releases.ReleaseError):
+            trust.bundled_keys(leptron.PROGRAM)
+        with self.assertRaises(releases.ReleaseError):
+            trust.bootstrap()
+        self.anchor.unlink()
+        self.history.unlink()
+        with mock.patch.object(leptron, "PROGRAM", ROOT), self.assertRaises(releases.ReleaseError):
+            trust.bootstrap()
+
+    def test_signed_but_malformed_manifests(self):
+        valid = self.files["manifest"]
+        first, second = valid.splitlines(keepends=True)
+        for data in [first, first + first, second + first, valid + b"\n", valid + second,
+                     valid.replace(b"  ", b" *"), valid.replace(b"leptron-", b"../leptron-"),
+                     valid.replace(b"dev.25", b"dev.26"), b"\xff"]:
+            with self.subTest(data=data):
+                self.files.update(manifest=data, signature=self.sign(self.first, data))
+                self.refuse("manifest")
+        self.assertNotIn("installer", self.requests)
+
+    def test_tampered_payloads_and_manifest(self):
+        for kind in ("archive", "installer", "manifest"):
+            original = self.files[kind]
+            self.files[kind] = b"x" + original[1:]
+            self.refuse("signature-invalid" if kind == "manifest" else "checksum")
+            self.files[kind] = original
+
+    def test_bad_sizes_and_cleanup_on_failure(self):
+        item = self.release()
+        item["assets"][0]["size"] += 1
+        staging = self.work / "staging"
+        staging.mkdir()
+        with mock.patch("tempfile.tempdir", str(staging)):
+            self.refuse("incomplete", item)
+            self.assertEqual(list(staging.iterdir()), [])
+        item["assets"][0]["size"] = auth.LIMITS["archive"] + 1
+        self.refuse("size", item)
+
+    def change(self, current, key, revoked):
+        return trust.encode(dict(format=1, generation=current["generation"] + 1,
+                                 parent=trust.digest(trust.encode(current)), keys=[self.public(key)],
+                                 revoked=revoked))
+
+    def rotate(self):
+        change = self.change(self.root, self.second, self.root["keys"])
+        return trust.advance(change, self.sign(self.first, change, trust.POLICY_NAMESPACE))
+
+    def test_rotation_survives_old_bundled_keys_and_rejects_reinstatement(self):
+        with auth.stage(self.release(), self) as old:
+            new = self.rotate()
+            with self.assertRaises(releases.ReleaseError):
+                old.recheck()
+        self.assertEqual(trust.load(), new)
+        self.assertEqual(trust.bundled_keys(leptron.PROGRAM), self.root["keys"])
+        self.refuse("signature-invalid")
+        self.sign_files(self.second)
+        with auth.stage(self.release(), self) as result:
+            self.assertEqual(result.generation, 2)
+        change = self.change(new, self.first, sorted(new["keys"] + new["revoked"]))
+        with self.assertRaises(releases.ReleaseError):
+            trust.advance(change, self.sign(self.second, change, trust.POLICY_NAMESPACE))
+
+    def test_unauthorised_wrong_parent_and_replayed_policy(self):
+        change = self.change(self.root, self.second, self.root["keys"])
+        for key, namespace, data in [(self.second, trust.POLICY_NAMESPACE, change),
+                                     (self.first, trust.RELEASE_NAMESPACE, change),
+                                     (self.first, trust.POLICY_NAMESPACE, change.replace(b'"generation":2', b'"generation":9')),
+                                     (self.first, trust.POLICY_NAMESPACE, self.change(self.root, self.second, []))]:
+            with self.assertRaises(releases.ReleaseError):
+                trust.advance(data, self.sign(key, data, namespace))
+            self.assertEqual(trust.load(), self.root)
+        self.rotate()
+        with self.assertRaises(releases.ReleaseError):
+            trust.advance(change, self.sign(self.second, change, trust.POLICY_NAMESPACE))
+
+    def test_missing_inconsistent_or_obsolete_state_never_falls_back(self):
+        old = self.history.read_bytes()
+        old_anchor = self.anchor.read_bytes()
+        self.rotate()
+        for path, obsolete in [(self.anchor, old_anchor), (self.history, old)]:
+            valid = path.read_bytes()
+            for data in (obsolete, b"{", b"[]\n", None):
+                if data is None:
+                    path.unlink()
+                else:
+                    path.write_bytes(data)
+                self.refuse("trust-invalid")
+                with self.assertRaises(releases.ReleaseError):
+                    trust.bootstrap()
+                path.write_bytes(valid)
+                path.chmod(0o600)
+        self.assertEqual(self.requests, [])
+
+    def test_interrupted_policy_write_blocks_authentication(self):
+        write = trust._write
+
+        def interrupt(path, data):
+            if path == self.anchor:
+                raise OSError("interrupted")
+            write(path, data)
+
+        with mock.patch.object(trust, "_write", side_effect=interrupt), self.assertRaises(releases.ReleaseError):
+            self.rotate()
+        self.refuse("trust-invalid")
+
+    def test_signed_history_reverified_even_with_matching_local_digest(self):
+        self.rotate()
+        entries = trust.decode(self.history.read_bytes())
+        entries[1]["signature"] = self.sign(self.second, trust.encode(entries[1]["policy"]),
+                                            trust.POLICY_NAMESPACE).decode()
+        tampered = trust.encode(entries)
+        self.history.write_bytes(tampered)
+        anchor = trust.decode(self.anchor.read_bytes())
+        self.anchor.write_bytes(trust.encode(dict(anchor, history=trust.digest(tampered))))
+        self.refuse("signature-invalid")
+
+    def test_missing_verifier_and_unsafe_storage(self):
+        with mock.patch.object(shutil, "which", return_value=None):
+            self.refuse("no-ssh-keygen")
+        self.anchor.chmod(0o644)
+        self.refuse("trust-invalid")
+        self.anchor.chmod(0o600)
+        elsewhere = self.work / "copied"
+        self.history.rename(elsewhere)
+        self.history.symlink_to(elsewhere)
+        self.refuse("trust-invalid")
+
+    def test_builder_two_entries_signature_and_unsigned_rebuild(self):
+        spec = importlib.util.spec_from_file_location("builder", ROOT / "scripts/build-dist.py")
+        builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(builder)
+        source = self.work / "source"
+        for path in ("lib/leptron/installer.py", "scripts/install-preamble.sh"):
+            (source / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / path, source / path)
+        (source / "keys").mkdir()
+        shutil.copy(self.bundle, source / trust.KEY_FILE)
+        out = self.work / "out"
+        args = ["build-dist.py", "--out", str(out), "--version", self.version]
+        with mock.patch.object(builder, "ROOT", source), mock.patch.object(builder, "extractor_files", return_value=[]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch("sys.argv", args + ["--signing-key", str(self.first)]):
+                builder.main()
+            self.files = {k: (out / name).read_bytes() for k, name in self.names.items()}
+            with auth.stage(self.release(), self) as result:
+                self.assertEqual(result.version, self.version)
+            with mock.patch("sys.argv", args + ["--signing-key", str(self.second)]), self.assertRaises(releases.ReleaseError):
+                builder.main()
+            with mock.patch("sys.argv", args):
+                builder.main()
+            self.assertFalse((out / self.names["signature"]).exists())

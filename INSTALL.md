@@ -4,13 +4,20 @@ Leptron installs for one user, needs Python 3.9 or newer on x86_64 Linux, and
 runs before any Lepton Runtime is installed. It installs no system packages and needs no
 root access.
 
-A release has three files:
+A signed release has four files. Local development builds omit the signature by default.
 
 | File | Purpose |
 |---|---|
 | `leptron-VERSION.tar.gz` | The program |
-| `leptron-VERSION.tar.gz.sha256` | Its checksum |
+| `leptron-VERSION.tar.gz.sha256` | SHA256 of the archive and installer, in that order |
 | `leptron-VERSION.install.sh` | The installer. It knows the archive's checksum and refuses any other archive |
+| `leptron-VERSION.tar.gz.sha256.sig` | Detached OpenSSH signature of the two-entry checksum manifest |
+
+Only run a trusted installer. The embedded archive checksum cannot authenticate
+the installer itself. There is no production Leptron release key configured yet.
+The Lepton Runtime release key is separate. For an initial signed distribution,
+obtain the Leptron signer file independently through a trusted channel.
+Verify the signature and the checksums of both expected files before installation.
 
 ## Install or upgrade
 
@@ -108,6 +115,22 @@ its self-contained musl target. `CARGO_TARGET_DIR` can put temporary build
 outputs outside the source tree. Official Rust toolchain copyright notices
 are included in the artifact along with the crate notices. The build
 checks that the result has no ELF interpreter.
+
+## Release signing and trust (development)
+
+The builder accepts `--signing-key PATH` for an external OpenSSH Ed25519
+key. It verifies the detached manifest signature against the trusted source
+tree's `keys/leptron_allowed_signers` before writing the distribution.
+Use only disposable keys in an isolated copy for development. Never put
+private keys in the tree. The key file takes one
+`leptron-release ssh-ed25519 PUBLIC_KEY_BASE64` entry per line.
+The release signer and namespace are both `leptron-release`.
+
+The internal verifier uses the persistent policy of the trusted installation.
+It ignores any keys in the download. Discovery still reads metadata only.
+The installer does not yet initialise the policy or perform authenticated
+self-updates. For isolated tests run `python3 tests/run-tests.py -k test_self_auth`.
+Tests require OpenSSH signature support and use synthetic assets.
 
 ## End-user requirements and SteamOS
 
