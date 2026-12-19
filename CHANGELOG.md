@@ -3,6 +3,10 @@
 Leptron uses semantic versioning. Builds before the first release are
 `0.1.0-dev.N`.
 
+## 0.1.0-dev.24 (unreleased)
+
+- Show profile backups in a compact table with full backup IDs and a deletion hint.
+
 ## 0.1.0-dev.23 (unreleased)
 
 - Add the app name in bold white lettering to generated Steam portraits and logos.

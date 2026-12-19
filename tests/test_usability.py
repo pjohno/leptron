@@ -248,6 +248,30 @@ class RuntimeFlows(HomeTestCase):
     def applied(self):
         return [call[:2] for call in self.fake.calls if "--yes" in call]
 
+    def test_backup_table_keeps_deletable_ids_and_json_details(self):
+        ids = ["com.example.game/20261219T140000+0000-" + suffix for suffix in ("abc12345", "abc12346")]
+        backups = [dict(id=key, time="2026-12-19T14:00:00+00:00", reason=reason, runtime={"base_id": "hidden"})
+                   for key, reason in zip(ids, ("manual backup", "before migration"))]
+        with mock.patch("leptron.runtime.call", return_value={"status": "ok", "result": {"backups": backups}}) as call:
+            code, out, err = self.main("profile", "backups", "com.example.game")
+            self.assertEqual(code, 0, err)
+            self.assertEqual(call.call_args.args[1][-2:], ["--package", "com.example.game"])
+            self.assertEqual(out.splitlines()[:3], ["Backup ID\tKind\tCreated (UTC)",
+                ids[0] + "\tManual\t2026-12-19 14:00", ids[1] + "\tMigration\t2026-12-19 14:00"])
+            self.assertNotIn("hidden", out)
+            self.assertIn("leptron profile delete-backup BACKUP_ID", out)
+            with mock.patch("leptron.cli.sys.stdout") as terminal:
+                from leptron import cli
+                terminal.isatty.return_value = True
+                with mock.patch("shutil.get_terminal_size", return_value=os.terminal_size((70, 24))):
+                    narrow = cli.backup_list_text({"backups": backups})
+                for key in ids:
+                    self.assertIn(key, narrow)
+            code, out, err = self.main("profile", "backups", "--json")
+            self.assertEqual(json.loads(out)["backups"], backups)
+            call.return_value["result"]["backups"] = []
+            self.assertEqual(self.main("profile", "backups")[1].strip(), "No App Profile backups.")
+
     def test_uninstall_without_yes_changes_nothing_and_says_how(self):
         code, out, err = self.main("uninstall", "com.example.game", "--delete-data")
         self.assertEqual(code, 0, err)

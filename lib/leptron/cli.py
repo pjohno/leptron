@@ -1139,6 +1139,8 @@ def application_text(args, result):
         return "Deleted {}.".format(profile["path"] if isinstance(profile, dict) else args.app)
     if command == "profile" and args.profile_command == "list":
         return profile_list_text(result)
+    if command == "profile" and args.profile_command == "backups":
+        return backup_list_text(result)
     if command == "config":
         return config_text(result)
     if command == "stop":
@@ -1155,6 +1157,30 @@ def application_text(args, result):
     if state == "applied":
         lines = ["Done."] + [line for line in lines if line.startswith(("Messages", "  - "))]
     return "\n".join(lines) or "Done."
+
+
+def backup_list_text(result):
+    import shutil
+    from leptron.catalogue import safe_text
+
+    kinds = {"manual backup": "Manual", "before migration": "Migration",
+             "replaced by import": "Import", "replaced by restore": "Restore"}
+    rows = [("Backup ID", "Kind", "Created (UTC)")]
+    for item in result.get("backups", []):
+        reason = safe_text(item.get("reason") or "-")
+        stamp = safe_text(item.get("time") or "-")[:16].replace("T", " ")
+        rows.append((safe_text(item.get("id") or "-"), kinds.get(reason, reason), stamp))
+    if len(rows) == 1:
+        return "No App Profile backups."
+    # The ID already includes the timestamp. On narrow terminals drop the
+    # duplicate date before sacrificing a single character of a copyable ID.
+    if sys.stdout.isatty():
+        width = shutil.get_terminal_size((100, 24)).columns
+        if sum(max(map(len, column)) for column in zip(*rows)) + 6 > width:
+            rows = [row[:2] for row in rows]
+    lines = ui.columns(rows, whole=(0,))
+    lines += ["", "Delete a backup with 'leptron profile delete-backup BACKUP_ID'."]
+    return "\n".join(lines)
 
 
 def profile_list_text(result):
