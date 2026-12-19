@@ -3,6 +3,11 @@
 Leptron uses semantic versioning. Builds before the first release are
 `0.1.0-dev.N`.
 
+## 0.1.0-dev.21 (unreleased)
+
+- Remove canonical or other profiles by app name with a checked preview.
+- Offer an available Runtime when the saved choice is missing on launch.
+
 ## 0.1.0-dev.15 (unreleased)
 
 - Add, refresh, list and remove desktop menu entries for Library apps.

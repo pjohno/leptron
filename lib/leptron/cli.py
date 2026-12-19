@@ -792,8 +792,8 @@ def app_info_text(entry):
         if others and others[1]:
             lines.append("  Other data:")
             lines += ["    " + application.other_text(row) for row in others[1]]
-            lines.append("    Delete it with 'leptron profile remove FOLDER', or everything with "
-                         "'leptron reset {} --all'.".format(package))
+            lines.append(f"    Delete all other data with 'leptron profile remove {package} other' "
+                         "or one folder with 'leptron profile remove FOLDER'.")
     lines.append("  Shared folders:   {}".format(entry.get("shared_folders") or "none"))
     return "\n".join(lines)
 
@@ -1131,6 +1131,10 @@ def application_text(args, result):
             return "\n".join(result.get("summary") or ["Nothing to reset."])
         return "{}'s data was deleted. It starts afresh next time.".format(result.get("package") or args.app)
     if command == "profile" and args.profile_command == "remove":
+        if state == "unchanged":
+            return "\n".join(result["summary"])
+        if args.kind:
+            return f"Deleted {args.kind} profile data for {result['package']}."
         profile = result.get("profile")
         return "Deleted {}.".format(profile["path"] if isinstance(profile, dict) else args.app)
     if command == "profile" and args.profile_command == "list":
@@ -1162,8 +1166,10 @@ def profile_list_text(result):
     if len(rows) == 1:
         return "No App Profiles."
     lines = ui.columns(rows)
+    if any(item.get("kind") == "canonical" for item in result["profiles"]):
+        lines += ["", "Delete an entire App Profile with 'leptron profile remove APP canonical'."]
     if any(item.get("kind") == "other" for item in result.get("profiles", [])):
-        lines += ["", "Other data: delete it with 'leptron profile remove FOLDER'."]
+        lines += ["", "Use 'leptron profile remove APP other' for all other data or 'leptron profile remove FOLDER' for one folder."]
     return "\n".join(lines)
 
 
@@ -1494,6 +1500,9 @@ def build_parser():
         elif action != "list":
             sub.add_argument("app", metavar="PROFILE|APP" if action in ("info", "inspect", "reconstruct") else "APP")
         sub.add_argument("--runtime", metavar="R")
+        if action == "remove":
+            sub.add_argument("kind", nargs="?", choices=("canonical", "other"),
+                             help="delete the entire App Profile or all other profiles for APP. Omit for a single path or retained package")
         if action in ("inspect", "reconstruct"):
             sub.add_argument("--source-runtime", action="append", default=[])
             sub.add_argument("--package")

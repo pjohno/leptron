@@ -31,6 +31,11 @@ It starts Library apps (`leptron run`), adds them to Steam (`leptron steam
 add`) and the desktop menu (`leptron menu add`), and deletes older app
 data that blocks a start (`leptron reset APP --all`).
 
+Use `leptron profile remove APP canonical` to delete the entire App Profile,
+including saves and shared files, while keeping the installed Library app.
+Use `leptron profile remove APP other` to delete all other profiles listed
+for that app. Review the folders before confirming.
+
 ## Requirements
 
 - x86_64 Linux, with Python 3.9 or newer and its standard library. The APK

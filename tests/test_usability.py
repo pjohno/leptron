@@ -260,6 +260,19 @@ class RuntimeFlows(HomeTestCase):
         self.assertEqual(code, 0, out + err)
         self.assertEqual(self.applied(), [["profile-other", "remove"], ["profile-retention", "uninstall-delete"]])
 
+    def test_remove_by_app_previews_then_deletes_only_selected_kind(self):
+        for kind, command in (("canonical", ["profile-retention", "remove-canonical"]),
+                              ("other", ["profile-other", "remove"])):
+            self.fake.calls.clear()
+            args = ("profile", "remove", "com.example.game", kind)
+            code, out, err = self.main(*args)
+            self.assertEqual(code, 0, err)
+            self.assertIn("Permanently delete", out)
+            self.assertEqual(self.applied(), [])
+            code, out, err = self.main(*args, "--yes")
+            self.assertEqual(code, 0, err)
+            self.assertEqual(self.applied(), [command])
+
     def test_profile_remove_takes_any_other_data_path(self):
         code, out, err = self.main("profile", "remove", self.old, "--yes")
         self.assertEqual(code, 0, out + err)
@@ -289,6 +302,21 @@ class RuntimeChoice(HomeTestCase):
         root = str(self.work / ("lepton_x86_64_" + version))
         return {"root": root, "tool_id": "lepton_x86_64_" + version, "version": "v" + version, "place": "standalone",
                 "describe": {"tool_id": "lepton_x86_64_" + version}}
+
+    def test_missing_preference_uses_available_runtime_for_run_only(self):
+        from leptron import application, transactions
+        only = self.entry("0.5.0-dev.41")
+        args = argparse.Namespace(command="run", json=True)
+        config = {"preferred_runtime": {"tool_id": "gone"}}
+        with mock.patch("leptron.application.usable", return_value=[only]), \
+                mock.patch("leptron.application.session_runtime", side_effect=[
+                    transactions.Refusal("not-found", "missing"), ("tool", {}), ("explicit", {})]) as select, \
+                mock.patch("leptron.application.remember_runtime") as save:
+            application.app_runtime(config, None, "launch-checked-revision", args, "com.example.game")
+            select.assert_called_with("launch-checked-revision", only["root"])
+            save.assert_not_called()
+            application.app_runtime(config, "explicit", "launch-checked-revision", args, "com.example.game")
+            select.assert_called_with("launch-checked-revision", "explicit")
 
     def test_the_only_runtime_is_chosen_and_saved(self):
         from leptron import application

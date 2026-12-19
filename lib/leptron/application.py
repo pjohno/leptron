@@ -77,19 +77,39 @@ def app_runtime(config, wanted, capability, args=None, package=None):
     """The Runtime for an app: WANTED, its preferred one, or (with ARGS, for
     a launch) the only usable one or the person's choice, which is saved as
     the app's preferred Runtime (decision D2)."""
+    missing = None
     if not wanted:
         saved = preference(config)
         if isinstance(saved, dict):
             wanted = saved.get("tool_id") or saved.get("path")
+            if wanted and args is not None and package and getattr(args, "command", None) == "run":
+                if discovery.looks_like_path(wanted):
+                    if Path(wanted).expanduser().exists():
+                        return session_runtime(capability, wanted)
+                else:
+                    try:
+                        return session_runtime(capability, wanted)
+                    except transactions.Refusal as exc:
+                        if exc.reason != "not-found":
+                            raise
+                missing, wanted = wanted, None
     if not wanted and args is not None and package:
         entries = usable(capability)
         chosen = None
         if len(entries) == 1:
             chosen = entries[0]
         elif len(entries) > 1 and ui.interactive(args):
-            index = ui.choose("{} has no Lepton Runtime yet. Which one should it use?".format(config.get("name") or package),
+            prompt = (f'Runtime "{missing}" is missing. Which one should run {package}?' if missing else
+                      "{} has no Lepton Runtime yet. Which one should it use?".format(config.get("name") or package))
+            index = ui.choose(prompt,
                               ["{} ({})".format(short_name(e), discovery.PLACE_TEXT[e["place"]]) for e in entries])
             chosen = entries[index] if index is not None else None
+        if missing and not entries:
+            raise transactions.Refusal("runtime-unavailable", f'Install "{missing}" to recover data or install a '
+                                       f'compatible Runtime and reset with leptron profile remove {package} canonical.')
+        if chosen is not None and missing:
+            ui.say(f'Runtime "{missing}" is missing. Trying {short_name(chosen)} for this launch.')
+            return session_runtime(capability, chosen["root"])
         if chosen is not None:
             remember_runtime(package, chosen)
             ui.say("{} will use Lepton Runtime {}. Change it with 'leptron runtime use R --app {}'.".format(
@@ -564,8 +584,21 @@ def combined(parts):
 
 
 def remove_profile(args):
-    """profile remove PATH: a retained canonical profile (by package or path),
-    or any other data of a Library app (interface 1.4)."""
+    """Remove by app and kind, retained package, or exact profile path."""
+    if args.kind == "other":
+        return reset_all(args, other_only=True)
+    if args.kind == "canonical":
+        chosen, package, _, _ = app_config(args.app)
+        tool, _ = session_runtime("profile-remove-canonical", args.runtime)
+        transactions.ensure_selected(chosen)
+        command = ["profile-retention", "remove-canonical", "--library", chosen[0], "--library-id", chosen[1],
+                   "--package", package]
+        if args.yes and not getattr(args, "dry_run", False):
+            command += ["--yes", "--expect", args.expect]
+        result = require_ok(runtime.call(tool, command, 1800))
+        return dict(result, package=package, summary=[
+            f"Permanently delete the entire App Profile for {package}, including saves and shared files?",
+            str(chosen[0] / fmt.PROFILES / package), "The app and other profiles will be kept."])
     chosen = transactions.selection()
     raw = args.app
     package = Path(raw).name
@@ -643,25 +676,28 @@ def uninstall(args):
                 steam_shortcuts=len(found or []))
 
 
-def reset_all(args):
-    """reset APP --all: the App Profile's User Data and all other data."""
+def reset_all(args, other_only=False):
+    """Delete all other data, optionally resetting canonical User Data too."""
     chosen, package, config, _ = app_config(args.app)
     tool, rows = other_data(chosen, package, args.runtime, required=True)
     yes, expect = args.yes, args.expect
     previews = [remove_other(tool, chosen, package, row["path"], False, None) for row in rows]
     profile = chosen[0] / fmt.PROFILES / package
     reset = None
-    if fmt.exists(profile / "baked"):
+    if not other_only and fmt.exists(profile / "baked"):
         args.yes, args.expect = False, None
         reset = reset_preview(args)
     digest = combined([reset and reset.get("digest")] + [item.get("digest") for item in previews])
     name = config.get("name") or package
     summary = ["Start {} afresh: delete all of its data permanently".format(name)]
+    if other_only:
+        summary = [f"Permanently delete all other profiles for {name}? The canonical App Profile will be kept."]
     if reset is not None:
         summary.append("  App Profile User Data: " + str(profile))
     summary += ["  " + other_text(row) for row in rows]
     if reset is None and not rows:
-        return {"package": package, "state": "unchanged", "summary": ["{} has no data to delete.".format(name)]}
+        message = f"{name} has no other data to delete." if other_only else f"{name} has no data to delete."
+        return {"package": package, "state": "unchanged", "summary": [message]}
     preview = {"package": package, "state": "planned", "digest": digest, "summary": summary, "other_data": rows}
     if not yes:
         return preview
