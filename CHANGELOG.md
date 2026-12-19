@@ -5,6 +5,7 @@ Leptron uses semantic versioning. Builds before the first release are
 
 ## 0.1.0-dev.23 (unreleased)
 
+- Add the app name in bold white lettering to generated Steam portraits and logos.
 - Skip oversized optional game asset packs when reading APKM artwork so
   the base icon and smaller resource splits remain available.
 

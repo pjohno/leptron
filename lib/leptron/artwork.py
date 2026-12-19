@@ -127,12 +127,16 @@ def png_size(path):
     return struct.unpack(">II", head[16:24])
 
 
-def render(source, refresh=False):
+def render(source, refresh=False, title=None):
     """(folder, report) of the artwork rendered from SOURCE (.apk or .apkm),
     from the cache when it has it."""
     source = Path(source)
     tool = helper()
     key = "{}-{}".format(sha256_file(source), sha256_file(tool)[:16])
+    from leptron import artwork_text
+    title = artwork_text.display_title(title)
+    if title:
+        key += "-title1-" + sha256_bytes(title.encode("utf-8"))[:24]
     folder = cache_root() / key
     if refresh and folder.is_dir():
         shutil.rmtree(str(folder))
@@ -168,6 +172,9 @@ def render(source, refresh=False):
             for name, size in SIZES.items():
                 if png_size(out / name) != size:
                     raise ArtworkError("The rendered {} is not a {}x{} PNG.".format(name, *size))
+            if title:
+                if not artwork_text.label(out, title):
+                    report.setdefault("notes", []).append("Pango/Cairo unavailable, generated artwork without names.")
             (out / "report.json").write_text(json.dumps(report, sort_keys=True) + "\n", encoding="utf-8")
             try:
                 os.replace(str(out), str(folder))

@@ -107,6 +107,15 @@ class Extractor(HomeTestCase):
                                 capture_output=True, text=True, timeout=60)
         self.assertNotEqual(result.returncode, 0)
 
+    def test_display_title(self):
+        from leptron.artwork_text import display_title
+        self.assertEqual(display_title(None), "")
+        self.assertEqual(display_title("  Vampire   Survivors "), "Vampire\nSurvivors")
+        self.assertEqual(display_title("Tanks of Freedom"), "Tanks of\nFreedom")
+        self.assertEqual(display_title("12345678901234567890"), "12345678901234567890")
+        self.assertEqual(display_title("123456789012345678901"), "12345678901234567...")
+        self.assertEqual(display_title("A Very Long Game Title"), "A Very Long\nGame...")
+
     def test_oversized_asset_pack_is_skipped_but_base_limit_still_applies(self):
         from leptron import artwork
         apkm = self.work / "game.apkm"
@@ -121,6 +130,25 @@ class Extractor(HomeTestCase):
         with mock.patch.object(artwork, "MAX_SPLIT_APK", 4096):
             with self.assertRaisesRegex(artwork.ArtworkError, "base.apk .*too large"):
                 artwork.unpack_apkm(apkm, self.work / "limited")
+
+    def test_named_artwork_keeps_the_original_icon_and_only_changes_portrait_and_logo(self):
+        from leptron import artwork
+        with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.home / ".cache")}), \
+                mock.patch("leptron.artwork.helper", built_helper):
+            plain, _ = artwork.render(FIXTURES / "adaptive.apk")
+            named, report = artwork.render(FIXTURES / "adaptive.apk", title="Example Game")
+            self.assertNotEqual(plain, named)
+            if any("Pango/Cairo unavailable" in note for note in report["notes"]):
+                self.skipTest("Pango/Cairo unavailable")
+            for file in ("icon.png", "horizontal.png", "hero.png"):
+                self.assertEqual((plain / file).read_bytes(), (named / file).read_bytes())
+            self.assertEqual(artwork.png_size(named / "portrait.png"), (600, 900))
+            self.assertNotEqual((plain / "portrait.png").read_bytes(), (named / "portrait.png").read_bytes())
+            width, height, rows = png_pixels(named / "logo.png")
+            self.assertGreater(width, 400)
+            self.assertEqual(height, 400)
+            self.assertTrue(any((255, 255, 255, 255) in row[400:] for row in rows))
+            self.assertEqual([row[:400] for row in rows], png_pixels(plain / "logo.png")[2])
 
     def test_python_rendering_is_cached_and_reads_apkm(self):
         from leptron import artwork

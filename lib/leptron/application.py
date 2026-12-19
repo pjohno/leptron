@@ -903,13 +903,13 @@ def artwork_source(kind, target):
     return None
 
 
-def rendered_artwork(source, refresh=False):
+def rendered_artwork(source, refresh=False, title=None):
     """(folder, report, error) of the generated artwork for SOURCE."""
     from leptron import artwork
     if source is None:
         return None, {}, None
     try:
-        folder, report = artwork.render(source, refresh=refresh)
+        folder, report = artwork.render(source, refresh=refresh, title=title)
         return folder, report, None
     except (artwork.ArtworkError, OSError, ValueError) as exc:
         return None, {}, str(exc)
@@ -969,7 +969,7 @@ def steam_add(args):
             launch = shortcuts.plan_launch_file()
             extra = [launch] if launch else []
         source = None if args.no_artwork else artwork_source(kind, target)
-        folder, report, error = (None, {}, None) if args.dry_run else rendered_artwork(source)
+        folder, report, error = (None, {}, None) if args.dry_run else rendered_artwork(source, title=name)
         planned = None
         if folder is not None or images:
             planned = artwork.plan(user, shortcuts.appid(target, name), folder, images)
@@ -1102,13 +1102,19 @@ def steam_artwork(args):
     if source is None and not images:
         raise transactions.Refusal("no-artwork", "Leptron has no artwork for this shortcut. Give your own images "
                                    "with --artwork KIND=FILE.")
-    folder, report, error = rendered_artwork(source, refresh=args.refresh)
-    if folder is None and not images:
-        raise transactions.Refusal("artwork-failed", error or "The artwork could not be rendered.")
+    rendered = {}
+    for row in rows:
+        title = row.get("name")
+        if title not in rendered:
+            rendered[title] = rendered_artwork(source, refresh=args.refresh, title=title)
+            folder, report, error = rendered[title]
+            if folder is None and not images:
+                raise transactions.Refusal("artwork-failed", error or "The artwork could not be rendered.")
     try:
         plans, icon_changes = [], []
         for row in rows:
             user = Path(root) / "userdata" / row["user"]
+            folder, report, error = rendered[row.get("name")]
             planned = artwork.plan(user, row["appid"], folder, images)
             plans.append((row, user, planned))
             if planned["icon"] is not None:

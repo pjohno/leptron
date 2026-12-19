@@ -40,6 +40,8 @@ for that app. Review the folders before confirming.
 
 - x86_64 Linux, with Python 3.9 or newer and its standard library. The APK
   reader is included in the install.
+- Generated Steam portraits and logos use the desktop's Pango and Cairo
+  libraries for bold titles. Without them, artwork remains icon-only.
 - For downloading Lepton Runtimes: an internet connection (anonymous HTTPS
   to GitHub), and OpenSSH's `ssh-keygen` to check release signatures.
 
