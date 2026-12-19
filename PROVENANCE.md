@@ -86,6 +86,7 @@ from this list.
 | `extra/artwork/` | Leptron's icons, wordmarks and social preview, from the Lepton family themes (17 December 2026). Not shipped in the package. | MIT, The Leptron contributors |
 | `lib/leptron/ui.py` | Original prompts and text layout for the command line. | MIT, The Leptron contributors |
 | `lib/leptron/artwork.py` | Original artwork cache and Steam grid handling. The artwork kinds, grid file names and image checks follow Lepton's `compat_tool/tools/lepton-add-game` at 68621aa. | MIT, The Leptron contributors |
+| `lib/leptron/artwork_text.py` | Original title layout for Steam artwork using system Pango and Cairo libraries. | MIT, The Leptron contributors |
 | `lib/leptron/completion.py` | Original completion walker over Leptron's own parser. It keeps the word protocol of Lepton's `leptron __complete` at 68621aa so either program serves either script. | MIT, The Leptron contributors |
 | `lib/leptron/completions/` | The bash, zsh and fish scripts, unmodified from Lepton's `compat_tool/tools/completions/` at 68621aa (written for the earlier leptron command in that repository). | MIT, The Leptron contributors |
 | `lib/leptron/steam_shortcuts.py` | Shortcut AppID, binary `shortcuts.vdf` and `config.vdf` mapping code derived from Lepton's `compat_tool/tools/lepton-add-game` and `lepton_steam.py` at 68621aa; account choice, the plan/write split, backups and rollback are new. The Google Play launch file text is Lepton's, byte for byte, so existing shortcuts keep their AppID. | MIT, Valve Corporation and The Leptron contributors |

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Leptron contributors
 """Label generated Steam artwork with the desktop's Unicode font stack."""
 
 from contextlib import ExitStack
