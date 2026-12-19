@@ -36,6 +36,7 @@ from this list.
 | `lib/leptron/runtime_install.py` | Original. Runs a Lepton bundle's own installer through its `--runtime-only` contract, specified in Lepton's `lepton-runtime.md` (lepton-x86_64, MIT) | MIT, The Leptron contributors |
 | `lib/leptron/settings.py` | Original | MIT, The Leptron contributors |
 | `lib/leptron/paths.py` | Original | MIT, The Leptron contributors |
+| `lib/leptron/self_releases.py` | Original local installation inventory and standalone release discovery. | MIT, The Leptron contributors |
 | `lib/leptron/releases.py` | Derived from Lepton (lepton-x86_64, commit 9f12237): release listing, version ordering, the download transport with its host allowlist and redirect check, manifest parsing, signature verification and verified download from `compat_tool/tools/lepton-release-manager`. Changed: no user interface or installing; stable `reason` codes; an invalid signature is always refused and a release without a signature is reported as unsigned for the caller to confirm; downloads go to a private folder; bundles given as files are verified the same way | MIT, Copyright (c) 2026 Valve Corporation (`LICENSES/Valve-MIT.txt`); changes MIT, The Leptron contributors |
 | `lib/leptron/status.py` | Original | MIT, The Leptron contributors |
 | `lib/leptron/steam.py` | Derived from Lepton (lepton-x86_64, commit 9f12237): Steam folder resolution (`steam_candidates`, `looks_like_steam`, `inside`, `untrusted`, `_resolve_steam_root`, `compat_tools_dir`) and `registration_root` from `compat_tool/tools/lepton-manage-installs`; the text VDF parser `text_vdf` from `compat_tool/tools/lepton_steam.py`. Changed: returns results instead of raising, reads only, `LEPTRON_STEAM_ROOT` replaces `LEPTON_STEAM_ROOT`, the parser keeps no edit spans | MIT, Copyright (c) 2026 Valve Corporation (`LICENSES/Valve-MIT.txt`); changes MIT, The Leptron contributors |
@@ -51,6 +52,7 @@ from this list.
 | `tests/test_cli.py` | Original | MIT, The Leptron contributors |
 | `tests/test_status.py` | Original | MIT, The Leptron contributors |
 | `tests/test_install.py` | Original | MIT, The Leptron contributors |
+| `tests/test_self_releases.py` | Original standalone release discovery fixtures and CLI tests. | MIT, The Leptron contributors |
 | `tests/test_releases.py` | Original | MIT, The Leptron contributors |
 | `tests/test_runtime_client.py` | Original | MIT, The Leptron contributors |
 | `tests/test_runtime_install.py` | Original | MIT, The Leptron contributors |

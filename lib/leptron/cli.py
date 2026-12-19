@@ -149,6 +149,18 @@ def failure_text(result):
 
 # ---------------------------------------------------------------- commands
 
+def cmd_self(args):
+    from leptron import self_releases
+    try:
+        result = self_releases.query(args.self_command, getattr(args, "prereleases", False))
+    except releases.ReleaseError as exc:
+        return local_failure(args, "Leptron release discovery failed", exc.reason, exc, error=True)
+    except (OSError, RecursionError) as exc:
+        return local_failure(args, "Cannot inspect Leptron installation", "installation", exc, error=True)
+    emit(result, args.json, self_releases.text(result))
+    return EXIT_OK
+
+
 def cmd_status(args):
     from leptron import status
     result = status.collect()
@@ -1315,6 +1327,19 @@ def build_parser():
     add_json(status)
     status.set_defaults(handler=cmd_status)
     parsers[("status",)] = status
+
+    own = commands.add_parser("self", help="inspect Leptron and check its published releases")
+    parsers[("self",)] = own
+    own_commands = own.add_subparsers(dest="self_command", metavar="COMMAND", parser_class=Parser, required=True)
+    for name, help_text in (("status", "show the local Leptron installation without contacting GitHub"),
+                            ("available", "list published Leptron releases from GitHub"),
+                            ("check", "compare this Leptron with releases on GitHub")):
+        sub = own_commands.add_parser(name, help=help_text, description=help_text)
+        if name != "status":
+            sub.add_argument("--prereleases", action="store_true", help="also include prereleases")
+        add_json(sub)
+        sub.set_defaults(handler=cmd_self)
+        parsers[("self", name)] = sub
 
     rt = commands.add_parser("runtime", help="find, check and install Lepton Runtimes")
     parsers[("runtime",)] = rt

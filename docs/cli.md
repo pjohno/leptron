@@ -4,6 +4,9 @@
 
 ```
 leptron status [--json]
+leptron self status [--json]
+leptron self available [--prereleases] [--json]
+leptron self check [--prereleases] [--json]
 leptron runtime list [--all] [--json]
 leptron runtime info R [--verbose] [--timeout SECONDS] [--json]
 leptron runtime check R [--timeout SECONDS] [--json]
@@ -222,7 +225,42 @@ candidates; one that fits none is refused (`unknown-runtime`).
   opt-in for different bytes with the same version. A changed plan is refused.
   Bulk results identify individual successes and refusals.
 
-## Releases and trust
+## Leptron itself
+
+All three `self` commands are read-only. They need no Lepton Runtime, Steam,
+Podman, Qt or signing tools. They never fetch artifacts or check in the background.
+
+- `self status` reads only the local installation. It reports `running_version`,
+  `program`, `mode` (source or installed), `managed`, `active_version`,
+  `previous_version` and `rollback_available`. Unrecognised links give null
+  versions. Managed means this process runs from the active version with
+  matching installation records. Rollback availability indicates a distinct
+  recorded previous installation. Neither field proves integrity or trust.
+- `self available` reads the public `pjohno/leptron` GitHub release list.
+  It returns `releases` in descending SemVer order with `tag`, `version` and
+  `prerelease`. Its `state` is `available`, `no-releases` or `no-stable-releases`.
+- `self check` includes the local status and compares the running version with
+  `latest_version` (null if none). The running build need never have been
+  published. The `comparison` is `update-available`, `up-to-date`,
+  `installed-ahead`, `unknown-version`, `no-releases` or `no-stable-releases`.
+  The `state` repeats this result for an active managed invocation. Otherwise
+  it is `unmanaged-installation`, even for a checkout of the same version.
+
+Both network commands default to stable releases, even when only prereleases
+exist. `--prereleases` includes both for that invocation. Drafts are ignored.
+Published tags must have the form `vVERSION` with a matching prerelease flag.
+The four uploaded assets must be `leptron-VERSION.tar.gz`, its `.sha256`
+and `.sha256.sig` sidecars, and `leptron-VERSION.install.sh`. The filenames
+omit the tag's leading v. Both commands return `repository`, `prereleases`
+and `authentication: "not-checked"`. A listed signature is only GitHub metadata.
+
+Success returns exit 0 and `status: "ok"`, including empty results and available
+updates. Discovery fails closed on malformed published releases. Errors return
+exit 1 and `status: "error"` with a `reason` such as `network`, `rate-limit`,
+`malformed-response` or `incomplete-discovery` (including pagination beyond
+five pages of 100). A partial list cannot establish the newest version.
+
+## Lepton Runtime releases and trust
 
 Leptron reads releases from the Lepton project on GitHub, anonymously, over
 `https` only and only from GitHub's release hosts, also after redirects.

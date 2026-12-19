@@ -60,6 +60,10 @@ class ReleaseError(Exception):
         self.message = message
 
 
+class RateLimitError(ReleaseError):
+    """Preserve the runtime network reason while allowing callers to distinguish throttling."""
+
+
 # ---------------------------------------------------------------- versions
 
 @functools.total_ordering
@@ -140,7 +144,8 @@ class Transport:
     """HTTPS access to GitHub, anonymous. Tests use a fake with the same two
     methods; every address is checked before it is opened."""
 
-    def __init__(self):
+    def __init__(self, *, strict_pages=False):
+        self.strict_pages = strict_pages
         self.opener = urllib.request.build_opener(_SafeRedirect)
         self.user_agent = "leptron/%s" % leptron.__version__
 
@@ -152,7 +157,7 @@ class Transport:
             if exc.code == 429 or (exc.code == 403 and exc.headers.get("X-RateLimit-Remaining") == "0"):
                 reset = exc.headers.get("X-RateLimit-Reset")
                 when = time.strftime("%H:%M", time.localtime(int(reset))) if reset and reset.isdigit() else "later"
-                raise ReleaseError("network", "GitHub's limit for anonymous requests was reached. "
+                raise RateLimitError("network", "GitHub's limit for anonymous requests was reached. "
                                    "Try again after %s." % when) from None
             raise ReleaseError("network", "GitHub answered %d (%s) for %s" % (exc.code, exc.reason, url)) from None
         except urllib.error.URLError as exc:
@@ -168,9 +173,17 @@ class Transport:
     def get_json(self, url):
         """(data, next page URL or None)."""
         with self._open(url, "application/vnd.github+json") as response:
+            if self.strict_pages and (response.status != 200 or response.geturl() != url):
+                raise ReleaseError("incomplete-discovery", "GitHub returned a partial or redirected release list.")
             data = json.loads(response.read().decode("utf-8"))
             link = response.headers.get("Link") or ""
         match = re.search(r'<([^>]+)>;\s*rel="next"', link)
+        if self.strict_pages and link:
+            # A malformed next link must not silently terminate discovery.
+            relations = re.findall(r'<[^>]+>;\s*rel="(next|prev|last|first)"', link)
+            if (len(relations) != len(link.split(",")) or relations.count("next") > 1
+                    or ("last" in relations and not match)):
+                raise ReleaseError("incomplete-discovery", "GitHub returned inconsistent pagination links.")
         return data, (match.group(1) if match else None)
 
     def download(self, url, destination, progress=None):
