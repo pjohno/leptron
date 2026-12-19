@@ -54,6 +54,8 @@ from this list.
 | `tests/test_releases.py` | Original | MIT, The Leptron contributors |
 | `tests/test_runtime_client.py` | Original | MIT, The Leptron contributors |
 | `tests/test_runtime_install.py` | Original | MIT, The Leptron contributors |
+| `gui/` | Original optional Qt Widgets frontend and development launcher. | MIT, The Leptron contributors |
+| `tests/gui/` | Original isolated frontend and CLI adapter tests. | MIT, The Leptron contributors |
 | `tests/test_self_contained.py` | Original | MIT, The Leptron contributors |
 | `tests/test_terms.py` | Original | MIT, The Leptron contributors |
 | `LICENSES/Lepton-x86_64-MIT.txt` | Unmodified port contributors’ notice from Lepton at f3b16af. Its reference to compat_tool.md corresponds to Valve-MIT.txt here. | MIT notice |

@@ -66,6 +66,9 @@ class SelfContained(unittest.TestCase):
                 continue
             source = path.read_text(encoding="utf-8")
             tree = ast.parse(source, str(path), feature_version=(3, 9))
+            allowed = STDLIB | OWN
+            if path.relative_to(ROOT).parts[0] == "gui" or path.is_relative_to(ROOT / "tests/gui"):
+                allowed |= {"PySide6", "leptron_gui"}
             for node in ast.walk(tree):
                 names = []
                 if isinstance(node, ast.Import):
@@ -74,7 +77,7 @@ class SelfContained(unittest.TestCase):
                     names = [node.module]
                 for name in names:
                     top = name.split(".")[0]
-                    self.assertIn(top, STDLIB | OWN, "{} imports {}".format(path.relative_to(ROOT), name))
+                    self.assertIn(top, allowed, "{} imports {}".format(path.relative_to(ROOT), name))
 
     def test_code_names_nothing_of_the_parent_checkout(self):
         # Shipped code only: tests may build fake Lepton Runtimes.
