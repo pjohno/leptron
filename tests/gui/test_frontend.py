@@ -140,5 +140,168 @@ else:
         self.assertFalse(any(q.busy for q in w.queries))
 
 
+    def managed(self, scenario="success"):
+        self.log = Path(self.home.name) / "calls"
+        self.log.unlink(missing_ok=True)
+        self.script(f"scenario = {scenario!r}\n" + """
+args = sys.argv[1:]
+with open(os.path.join(os.environ['HOME'], 'calls'), 'a') as log:
+    print(json.dumps(args), file=log)
+def emit(code=0, **fields):
+    print(json.dumps(dict({'status': 'ok'}, **fields)))
+    sys.exit(code)
+if args[0] == 'runtime':
+    emit(steam={}, notes=[], runtimes=[])
+if args[0] == 'version':
+    emit(product='leptron', version='2.0')
+assert args[0] == 'self' and args[-1] == '--json'
+op = args[1]
+pre = '--prereleases' in args
+if op in ('status', 'check'):
+    if scenario == 'legacy':
+        emit(product='leptron', managed=True, running_version='2.0', active_version='2.0',
+             previous_version='1.0', rollback_available=True)
+    emit(product='leptron', managed=True, running_version='2.0', active_version='2.0',
+         previous_version='1.0', rollback_available=scenario != 'revoked',
+         rollback_reason='signature-invalid' if scenario == 'revoked' else None,
+         recovery_required=scenario == 'pending', comparison='update-available',
+         latest_version='3.0', prereleases=pre)
+target = '3.0' if op == 'update' else '1.0'
+if '--dry-run' in args:
+    emit(operation=op, state='planned', recovery_required=False, restart_required=False,
+         digest='x' if scenario == 'invalid' else 'a'*64,
+         plan=dict(operation=op, target='4.0' if scenario == 'changed' else target,
+                   installation={'current':'2.0'}, selection={'prereleases':pre}, authentication='verified'))
+assert args[-4:] == ['--yes', '--expect', 'a'*64, '--json']
+if scenario == 'missing':
+    sys.exit(1)
+if scenario == 'slow':
+    time.sleep(0.4)
+if scenario in ('plan-changed', 'busy', 'activation-failed', 'outcome-unknown', 'refused'):
+    code = 1 if scenario in ('activation-failed','outcome-unknown') else 3
+    emit(code, status='error' if code == 1 else 'busy' if scenario == 'busy' else 'refused',
+         operation=op, reason=scenario, message='diagnostic', recovery_required=None if
+         scenario in ('outcome-unknown','busy') else False)
+emit(operation=op, digest='a'*64, active_version=target, previous_version='2.0',
+     state='installed' if op == 'update' else 'rolled-back', recovery_required=False,
+     restart_required=scenario != 'inconsistent')
+""")
+        window = self.window()
+        wait_until(window.refresh.isEnabled)
+        page = window.management
+        page.confirm = lambda *args: True
+        return page
+
+    def calls(self):
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def test_local_refresh_and_prerelease_consent(self):
+        page = self.managed()
+        page.host.refresh.click()
+        wait_until(page.host.refresh.isEnabled)
+        self.assertFalse(page.prereleases.isChecked())
+        self.assertFalse(page.install.isEnabled())
+        self.assertFalse(any('check' in args for args in self.calls()))
+        page.check.click()
+        wait_until(page.install.isEnabled)
+        page.prereleases.click()
+        self.assertFalse(page.install.isEnabled())
+        page.check.click()
+        wait_until(page.install.isEnabled)
+        page.install.click()
+        wait_until(lambda: page.locked)
+        self.assertEqual(self.calls()[-3:], [
+            ['self', 'check', '--prereleases', '--json'],
+            ['self', 'update', '--prereleases', '--dry-run', '--json'],
+            ['self', 'update', '--prereleases', '--yes', '--expect', 'a'*64, '--json']])
+        self.assertTrue(page.restart.isVisible())
+        self.assertTrue(page.quit.isVisible())
+        self.assertFalse(any(w.isEnabled() for w in (page.check, page.install, page.rollback, page.host.refresh)))
+
+    def test_cancel_then_fresh_rollback(self):
+        page = self.managed()
+        prompts = []
+        page.confirm = lambda *args: prompts.append(args)
+        page.rollback.click()
+        wait_until(page.rollback.isEnabled)
+        self.assertEqual(prompts, [('rollback', '2.0', '1.0', 'verified')])
+        self.assertFalse(any('--yes' in args for args in self.calls()))
+        page.confirm = lambda *args: True
+        page.rollback.click()
+        wait_until(lambda: page.locked)
+        self.assertEqual(self.calls()[-2:], [
+            ['self', 'rollback', '--dry-run', '--json'],
+            ['self', 'rollback', '--yes', '--expect', 'a'*64, '--json']])
+        self.assertIn("Rollback complete", page.available.text())
+
+    def test_changed_or_invalid_preview(self):
+        for scenario in ("invalid", "changed"):
+            page = self.managed(scenario)
+            page.confirm = lambda *_: self.fail("Must not confirm")
+            page.rollback.click()
+            wait_until(page.host.refresh.isEnabled)
+            self.assertFalse(any('--yes' in args for args in self.calls()))
+            page.host.close()
+
+    def test_refusals_contention_and_activation_failure(self):
+        for scenario, text in (("plan-changed", "plan changed"), ("busy", "Another installation"),
+                               ("activation-failed", "restored"), ("refused", "refused")):
+            page = self.managed(scenario)
+            page.rollback.click()
+            wait_until(page.host.refresh.isEnabled)
+            self.assertIn(text, page.message.text())
+            self.assertIn("diagnostic", page.detail)
+            self.assertFalse(page.rollback.isEnabled())
+            self.assertFalse(page.restart.isVisible())
+            page.host.refresh.click()
+            wait_until(page.rollback.isEnabled)
+            self.assertEqual(sum('--yes' in args for args in self.calls()), 1)
+            page.host.close()
+
+    def test_uncertain_requires_local_review_and_restart(self):
+        for scenario in ("missing", "outcome-unknown", "inconsistent"):
+            page = self.managed(scenario)
+            page.rollback.click()
+            wait_until(lambda: page.locked)
+            self.assertTrue(page.uncertain)
+            self.assertFalse(page.restart.isVisible())
+            self.assertFalse(page.rollback.isEnabled())
+            page.recheck.click()
+            wait_until(page.restart.isVisible)
+            self.assertEqual(self.calls()[-1], ['self', 'status', '--json'])
+            self.assertEqual(sum('--yes' in args for args in self.calls()), 1)
+            self.assertFalse(page.rollback.isEnabled())
+            page.host.close()
+
+    def test_legacy_cli_keeps_inventory_read_only(self):
+        page = self.managed("legacy")
+        self.assertIn("Managed installation", page.version.text())
+        self.assertIn("inventory only", page.message.text())
+        self.assertFalse(page.rollback.isEnabled())
+        self.assertFalse(page.install.isEnabled())
+
+    def test_recovery_and_revoked_previous(self):
+        page = self.managed("pending")
+        self.assertFalse(page.check.isEnabled())
+        self.assertFalse(page.rollback.isEnabled())
+        self.assertIn("Recovery required", page.message.text())
+        page.host.close()
+        page = self.managed("revoked")
+        self.assertFalse(page.rollback.isEnabled())
+        self.assertIn("no longer authorised", page.previous.text())
+
+    def test_close_during_activation(self):
+        page = self.managed("slow")
+        page.rollback.click()
+        wait_until(lambda: page.phase == "execute")
+        page.host.close()
+        self.assertTrue(page.host.isVisible())
+        self.assertFalse(page.job.timer.isActive())
+        self.assertFalse(page.check.isEnabled())
+        wait_until(page.restart.isVisible)
+        page.quit.click()
+        self.assertFalse(page.host.isVisible())
+
+
 if __name__ == "__main__":
     unittest.main()

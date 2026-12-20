@@ -1,0 +1,293 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Leptron contributors
+"""Presentation and confirmation only. All installation decisions belong to the CLI."""
+import os
+import sys
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QProgressBar,
+    QPushButton, QVBoxLayout, QWidget,
+)
+
+from .client import Query
+
+
+def label(text="", heading=False):
+    widget = QLabel(text)
+    widget.setTextFormat(Qt.TextFormat.PlainText)
+    widget.setWordWrap(True)
+    widget.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    if heading:
+        font = widget.font()
+        font.setBold(True)
+        font.setPointSizeF(font.pointSizeF() * 1.4)
+        widget.setFont(font)
+    return widget
+
+
+class Management(QWidget):
+    def __init__(self, window, cli, icon):
+        super().__init__()
+        self.host = window
+        self.job = Query(cli, "status", self)
+        self.job.completed.connect(self.received)
+        self.info = self.target = self.phase = None
+        self.locked = self.uncertain = False
+        outer = QVBoxLayout(self)
+        outer.setSpacing(14)
+        header = QHBoxLayout()
+        logo = QLabel()
+        logo.setPixmap(icon.pixmap(64, 64))
+        header.addWidget(logo)
+        title = QVBoxLayout()
+        title.addWidget(label("Leptron", True))
+        self.version = label()
+        self.version.setToolTip(cli)
+        title.addWidget(self.version)
+        title.addWidget(label("Development GUI · source checkout"))
+        header.addLayout(title, 1)
+        outer.addLayout(header)
+
+        updates = QGroupBox("Software updates")
+        layout = QVBoxLayout(updates)
+        layout.setSpacing(12)
+        self.available = label()
+        layout.addWidget(self.available)
+        row = QHBoxLayout()
+        self.prereleases = QCheckBox("Include prereleases")
+        self.prereleases.toggled.connect(self.clear_release)
+        row.addWidget(self.prereleases)
+        row.addStretch()
+        self.check = QPushButton("Check for updates")
+        self.check.clicked.connect(lambda: self.start("check"))
+        self.install = QPushButton("Update")
+        self.install.clicked.connect(lambda: self.start("update"))
+        row.addWidget(self.check)
+        row.addWidget(self.install)
+        layout.addLayout(row)
+        outer.addWidget(updates)
+
+        previous = QGroupBox("Previous version")
+        row = QHBoxLayout(previous)
+        self.previous = label()
+        self.rollback = QPushButton("Roll back")
+        self.rollback.clicked.connect(lambda: self.start("rollback"))
+        row.addWidget(self.previous, 1)
+        row.addWidget(self.rollback)
+        outer.addWidget(previous)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0)
+        outer.addWidget(self.progress)
+        self.message = label()
+        outer.addWidget(self.message)
+        row = QHBoxLayout()
+        self.details = QPushButton("Details…")
+        self.details.clicked.connect(self.diagnostic)
+        self.details.hide()
+        row.addWidget(self.details)
+        row.addStretch()
+        self.recheck = QPushButton("Recheck installation")
+        self.recheck.clicked.connect(lambda: self.start("status"))
+        row.addWidget(self.recheck)
+        self.restart = QPushButton("Restart Leptron")
+        self.restart.clicked.connect(self.relaunch)
+        self.quit = QPushButton("Close")
+        self.quit.clicked.connect(window.close)
+        row.addWidget(self.restart)
+        row.addWidget(self.quit)
+        outer.addLayout(row)
+        outer.addStretch()
+
+    def clear_release(self):
+        self.available.setText("Updates have not been checked.")
+        self.target = None
+        self.install.setEnabled(False)
+
+    def controls(self):
+        ready = not self.phase and not self.locked and not any(q.busy for q in self.host.queries)
+        self.host.refresh.setEnabled(ready)
+        self.progress.setVisible(bool(self.phase and self.phase != "confirm"))
+        self.recheck.setVisible(self.uncertain)
+        self.recheck.setEnabled(not self.phase)
+        self.restart.setVisible(self.locked and not self.uncertain)
+        self.quit.setVisible(self.locked)
+        usable = bool(ready and self.info and not self.info.get("recovery_required"))
+        self.check.setEnabled(usable)
+        self.prereleases.setEnabled(usable)
+        managed = usable and self.info["managed"] and "recovery_required" in self.info
+        self.install.setEnabled(bool(managed and self.target))
+        self.rollback.setEnabled(managed and self.info["rollback_available"])
+
+    def report(self, message, detail=""):
+        self.message.setText(message)
+        self.detail = detail
+        self.details.setVisible(bool(detail))
+
+    def diagnostic(self):
+        box = QMessageBox(self)
+        box.setWindowTitle("Leptron diagnostics")
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(self.detail)
+        box.exec()
+
+    def start(self, operation, digest=None):
+        if self.locked and not (self.uncertain and operation == "status"):
+            return
+        if self.job.busy or (self.phase and self.phase != "confirm"):
+            return
+        if operation in ("status", "check"):
+            self.clear_release()
+        if operation == "status":
+            self.info = None
+            self.previous.setText("Reading installation…")
+        self.phase = "execute" if digest else operation
+        text = {"status": "", "check": "Checking for updates…",
+                "update": "Downloading and verifying the release…",
+                "rollback": "Checking the previous installation…",
+                "execute": "Applying the confirmed change. Please keep Leptron open."}
+        self.report(text[self.phase])
+        self.controls()
+        self.job.start(operation, operation in ("check", "update") and self.prereleases.isChecked(), digest)
+
+    def inventory(self, data):
+        self.report("")
+        self.info = data
+        mode = "Managed installation" if data["managed"] else "Unmanaged or inactive"
+        self.version.setText(f"CLI {data['running_version']} · {mode}")
+        previous = data.get("previous_version")
+        text = previous or "No previous version retained."
+        if "recovery_required" not in data:
+            self.previous.setText(text)
+            self.report("This CLI supports inventory only. A newer CLI is required for checked changes.")
+            return
+        if previous and not data["rollback_available"]:
+            reasons = {"signature-invalid": "Its signature is no longer authorised.",
+                       "no-ssh-keygen": "OpenSSH verification is unavailable.",
+                       "command-owner": "The command is no longer managed by Leptron.",
+                       "unmanaged-installation": "Run the active managed CLI.",
+                       "recovery-required": "Recovery is required first.",
+                       "no-rollback": "This is already the active version."}
+            text += " · Rollback unavailable. " + reasons.get(data.get("rollback_reason"),
+                                                             "Installation or trust checks failed.")
+        self.previous.setText(text)
+        if self.uncertain and data["managed"] and not data["recovery_required"]:
+            self.uncertain = False
+            self.report("Review the active CLI version above. No recovery is pending. Restart before continuing.")
+        elif data["recovery_required"]:
+            self.report("Recovery required. Run the trusted installer with --recover, then refresh.")
+        elif not data["managed"]:
+            self.report("Use the active managed CLI to update or roll back.")
+
+    def received(self, data, error):
+        phase, op = self.phase, self.job.query
+        self.phase = None
+        if self.host.closing:
+            self.host.settled()
+            return
+        if error or data["status"] != "ok":
+            self.failure(phase, data or {}, error)
+        elif phase in ("status", "check"):
+            self.inventory(data)
+            if phase == "check":
+                latest = data.get("latest_version")
+                state = data.get("comparison")
+                if not isinstance(state, str) or data.get("prereleases") is not self.prereleases.isChecked():
+                    self.report("The CLI returned a different release channel. Check again.")
+                elif state == "update-available" and latest:
+                    self.target = latest
+                    self.available.setText(f"Version {latest} available. Update will verify the release first.")
+                else:
+                    self.available.setText({"up-to-date": "You’re up to date.",
+                                            "installed-ahead": "The installed version is newer.",
+                                            "no-releases": "No published releases.",
+                                            "no-stable-releases": "No stable releases."}.get(
+                                                state, "Unable to compare versions."))
+        elif phase == "execute":
+            target = self.target if op == "update" else self.info["previous_version"]
+            if (data.get("active_version") != target or
+                    data.get("previous_version") != self.info["running_version"]):
+                self.failure(phase, {}, "The activated versions differ from the confirmed plan.")
+            else:
+                self.locked = True
+                self.version.setText(f"CLI {target} · Managed installation")
+                self.previous.setText(data["previous_version"])
+                self.available.setText("Update installed." if op == "update" else "Rollback complete.")
+                self.report("Restart Leptron to use the active CLI. The source GUI code is unchanged.")
+        else:
+            plan = data["plan"]
+            old = self.info["running_version"]
+            target = self.target if op == "update" else self.info["previous_version"]
+            selected = plan.get("selection")
+            wrong_channel = op == "update" and (not isinstance(selected, dict)
+                                                or selected.get("prereleases") is not self.prereleases.isChecked())
+            if wrong_channel or plan["installation"].get("current") != old or plan.get("target") != target:
+                self.info = None
+                self.clear_release()
+                self.report("The installation or release changed. Refresh and review a new plan.")
+            else:
+                self.phase = "confirm"
+                self.controls()
+                if self.confirm(op, old, target, plan["authentication"]):
+                    self.start(op, data["digest"])
+                    return
+                self.phase = None
+                self.report("Cancelled. No changes made.")
+        self.host.settled()
+
+    def confirm(self, op, old, target, authentication):
+        action = "Update" if op == "update" else "Roll back"
+        box = QMessageBox(self)
+        box.setWindowTitle(action + " Leptron")
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(f"{action} the Leptron CLI from {old} to {target}?")
+        kind = "Verified release" if authentication == "verified" else "Local development build"
+        box.setInformativeText(f"{kind}. You’ll need to restart the source GUI afterwards.")
+        accept = box.addButton(action, QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Cancel))
+        box.exec()
+        return box.clickedButton() == accept
+
+    def failure(self, phase, data, error):
+        reason = data.get("reason")
+        detail = error or f"{reason}\n{data.get('message', '')}"
+        self.clear_release()
+        if phase == "status":
+            self.previous.setText("Installation details unavailable.")
+        if reason == "outcome-unknown" or (phase == "execute" and error):
+            self.locked = self.uncertain = True
+            self.version.setText("Active CLI version unconfirmed")
+            self.previous.setText("Rollback suspended.")
+            msg = ("Outcome unknown. Wait for the installer, check self status and run the trusted "
+                   "installer with --recover before rechecking. Do not repeat the operation.")
+        elif data.get("recovery_required"):
+            self.info = None
+            msg = "Recovery required. Run the trusted installer with --recover, then refresh."
+        elif data.get("status") == "busy":
+            self.info = None
+            msg = "Another installation is running. Wait for it to finish, then refresh."
+        elif reason == "activation-failed":
+            msg = "Activation failed. The previous installation was restored."
+        elif reason == "plan-changed":
+            self.info = None
+            msg = "The confirmed plan changed. Refresh and review a new plan."
+        elif reason == "trust-required":
+            msg = "This development installation has no established update trust."
+        elif data.get("status") == "refused":
+            msg = "Request refused. Review the details and refresh before trying again."
+        else:
+            msg = {"status": "Cannot read installation status.", "check": "Update check failed."}.get(
+                phase, "The operation failed. See Details for the CLI response.")
+        if phase in ("execute", "rollback", "update") and not self.locked:
+            self.info = None
+            if "refresh" not in msg.lower():
+                msg += " Refresh to review the installation."
+        self.report(msg, detail)
+
+    def relaunch(self):
+        for job in [*self.host.queries, self.job]:
+            job.cache.remove()
+        try:
+            os.execv(sys.executable, [sys.executable, *sys.argv])
+        except OSError as exc:
+            self.report("Could not restart. Close and relaunch the source GUI.", str(exc))

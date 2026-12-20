@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Leptron contributors
-"""Only the two read-only CLI queries used by the development frontend."""
+"""Asynchronous JSON adapter for the independent native CLI."""
 import json
+import re
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTemporaryDir, QTimer, Signal
 
@@ -10,13 +11,58 @@ COMMANDS = {"version": ["version", "--json"],
 LIMIT = 4 * 1024 * 1024
 
 
-def decode(query, output, code):
+def management(reply, code, operation, digest):
+    status = reply.get("status")
+    if not isinstance(status, str) or {"ok": 0, "busy": 3, "refused": 3, "error": 1}.get(status) != code:
+        raise ValueError(f"Inconsistent CLI response (exit {code}).")
+    if status != "ok":
+        if not isinstance(reply.get("message"), str) or not isinstance(reply.get("reason"), str):
+            raise ValueError("Incomplete CLI failure response.")
+        if digest and (reply.get("operation") != operation or reply.get("restart_required") is True
+                       or (reply.get("reason") != "outcome-unknown" and status != "busy"
+                           and type(reply.get("recovery_required")) is not bool)):
+            raise ValueError("Unconfirmed installer outcome.")
+        return reply
+    if operation in ("status", "check"):
+        if (reply.get("product") != "leptron" or type(reply.get("managed")) is not bool
+                or type(reply.get("rollback_available")) is not bool
+                or ("recovery_required" in reply and type(reply["recovery_required"]) is not bool)
+                or not isinstance(reply.get("running_version"), str) or not reply["running_version"]
+                or any(reply.get(k) is not None and not isinstance(reply[k], str)
+                       for k in ("previous_version", "active_version", "latest_version", "rollback_reason"))
+                or (reply["managed"] and reply.get("active_version") != reply["running_version"])
+                or (reply["rollback_available"] and not reply.get("previous_version"))):
+            raise ValueError("Incompatible CLI. A newer self-management interface is required.")
+        return reply
+    if reply.get("operation") != operation or reply.get("recovery_required") is not False:
+        raise ValueError("Inconsistent operation response.")
+    if digest:
+        expected = "installed" if operation == "update" else "rolled-back"
+        if (reply.get("digest") != digest or reply.get("state") != expected
+                or reply.get("restart_required") is not True):
+            raise ValueError("Activation was not confirmed.")
+    else:
+        plan = reply.get("plan")
+        if (reply.get("state") != "planned" or reply.get("restart_required") is not False
+                or not isinstance(reply.get("digest"), str)
+                or not re.fullmatch("[a-f0-9]{64}", reply["digest"])
+                or not isinstance(plan, dict) or plan.get("operation") != operation
+                or not isinstance(plan.get("installation"), dict)
+                or plan.get("authentication") not in (("verified",) if operation == "update"
+                                                       else ("verified", "local-development"))):
+            raise ValueError("Invalid CLI preview.")
+    return reply
+
+
+def decode(query, output, code, digest=None):
     try:
         reply = json.loads(output.decode("utf-8"))
     except (ValueError, RecursionError):
         raise ValueError(f"Invalid JSON from Leptron (exit {code}).") from None
     if not isinstance(reply, dict):
         raise ValueError("Expected a JSON object from Leptron.")
+    if query not in COMMANDS:
+        return management(reply, code, query, digest)
     if code or reply.get("status") != "ok":
         reason = reply.get("message") or reply.get("reason") or "Unexpected CLI status"
         raise ValueError(f"{reason} (exit {code})")
@@ -55,10 +101,22 @@ class Query(QObject):
         self.timer = QTimer(self, singleShot=True, interval=timeout)
         self.timer.timeout.connect(lambda: self.abort("Leptron timed out."))
         self.busy = False
+        self.digest = None
 
-    def start(self):
+    def start(self, operation=None, prereleases=False, digest=None):
         if self.busy:
             return
+        if operation:
+            self.query = operation
+            args = ["self", operation]
+            if prereleases:
+                args.append("--prereleases")
+            if operation in ("update", "rollback"):
+                args.extend(["--yes", "--expect", digest] if digest else ["--dry-run"])
+            args.append("--json")
+        else:
+            args = COMMANDS[self.query]
+        self.digest = digest
         if not self.cache.isValid():
             self.completed.emit(None, "Cannot create a temporary discovery cache.")
             return
@@ -70,17 +128,22 @@ class Query(QObject):
         self.output = bytearray()
         self.error = ""
         self.busy = True
-        self.timer.start()
-        self.process.start(self.cli, COMMANDS[self.query])
+        if not digest:
+            self.timer.start()
+        self.process.start(self.cli, args)
 
     def read(self):
-        self.output.extend(bytes(self.process.readAllStandardOutput()))
+        chunk = bytes(self.process.readAllStandardOutput())
+        if not self.error:
+            self.output.extend(chunk)
         if len(self.output) > LIMIT and not self.error:
             self.abort("Leptron response too large.")
 
     def abort(self, message):
         self.error = message
-        self.process.kill()
+        # Never time out or kill an execution, even if its response is unusable.
+        if not self.digest:
+            self.process.kill()
 
     def failed(self, kind):
         if kind == QProcess.ProcessError.FailedToStart:
@@ -92,7 +155,7 @@ class Query(QObject):
             self.finish(None, self.error or "Leptron exited unexpectedly.")
             return
         try:
-            result = decode(self.query, self.output, code)
+            result = decode(self.query, self.output, code, self.digest)
         except ValueError as exc:
             self.finish(None, str(exc))
         else:

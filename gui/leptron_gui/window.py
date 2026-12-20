@@ -1,36 +1,24 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Leptron contributors
-"""Read-only Leptron and runtime views."""
+"""Leptron management and runtime inventory."""
 from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QKeySequence
 from PySide6.QtWidgets import (
-    QAbstractItemView, QHBoxLayout, QLabel, QListWidget, QMainWindow, QPushButton,
+    QAbstractItemView, QHBoxLayout, QListWidget, QMainWindow, QPushButton,
     QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from .client import Query
-
-
-def label(text="", heading=False):
-    widget = QLabel(text)
-    widget.setTextFormat(Qt.TextFormat.PlainText)
-    widget.setWordWrap(True)
-    widget.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-    if heading:
-        font = widget.font()
-        font.setBold(True)
-        font.setPointSizeF(font.pointSizeF() * 1.4)
-        widget.setFont(font)
-    return widget
+from .management import Management, label
 
 
 class Window(QMainWindow):
     def __init__(self, cli):
         super().__init__()
         self.setWindowTitle("Leptron")
-        self.resize(820, 460)
+        self.resize(min(820, self.screen().availableGeometry().width() - 32), 460)
         artwork = Path(__file__).resolve().parents[2] / "extra/artwork"
         theme = "dark" if self.palette().window().color().lightness() < 128 else "light"
         icon = QIcon(str(artwork / f"leptron-icon-{theme}.svg"))
@@ -51,18 +39,9 @@ class Window(QMainWindow):
         right.addWidget(self.pages)
         self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
 
-        about = QWidget()
-        info = QVBoxLayout(about)
-        logo = QLabel()
-        logo.setPixmap(icon.pixmap(96, 96))
-        info.addStretch()
-        info.addWidget(logo, alignment=Qt.AlignmentFlag.AlignHCenter)
-        self.version = label()
-        for widget in (label("Leptron", True), self.version, label(cli)):
-            widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            info.addWidget(widget)
-        info.addStretch()
-        self.pages.addWidget(about)
+        self.management = Management(self, cli, icon)
+        self.pages.addWidget(self.management)
+        self.version = self.management.version
 
         runtimes = QWidget()
         inventory = QVBoxLayout(runtimes)
@@ -93,6 +72,8 @@ class Window(QMainWindow):
         self.reload()
 
     def reload(self):
+        if self.management.locked or self.management.phase:
+            return
         self.refresh.setEnabled(False)
         self.version.setText("Loading CLI version…")
         self.status.setText("Looking for installed runtimes…")
@@ -100,16 +81,18 @@ class Window(QMainWindow):
         self.details.clear()
         for query in self.queries:
             query.start()
+        self.management.start("status")
 
     def settled(self):
-        if not any(q.busy for q in self.queries):
+        if not self.management.phase and not any(q.busy for q in self.queries):
             if self.closing:
                 self.close()
             else:
-                self.refresh.setEnabled(True)
+                self.management.controls()
 
     def show_version(self, version, error):
-        self.version.setText(error or f"CLI version {version}")
+        if not self.management.info:
+            self.version.setText(error or f"CLI version {version}")
         self.settled()
 
     def show_inventory(self, data, error):
@@ -146,7 +129,11 @@ class Window(QMainWindow):
                                           (row["path"], row.get("message") or row.get("reason")) if s))
 
     def closeEvent(self, event):
-        busy = [q for q in self.queries if q.busy]
+        if self.management.phase in ("execute", "confirm"):
+            event.ignore()
+            self.nav.setCurrentRow(0)
+            return
+        busy = [q for q in [*self.queries, self.management.job] if q.busy]
         if busy:
             event.ignore()
             self.closing = True
