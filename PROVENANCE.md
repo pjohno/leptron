@@ -60,6 +60,7 @@ from this list.
 | `tests/test_install.py` | Original | MIT, The Leptron contributors |
 | `tests/test_self_releases.py` | Original standalone release discovery fixtures and CLI tests. | MIT, The Leptron contributors |
 | `tests/test_self_auth.py` | Original ephemeral release signing and trust fixtures. | MIT, The Leptron contributors |
+| `tests/test_self_lifecycle.py` | Original portable HTTPS fixture and installed CLI lifecycle tests. | MIT, The Leptron contributors |
 | `tests/test_releases.py` | Original | MIT, The Leptron contributors |
 | `tests/test_runtime_client.py` | Original | MIT, The Leptron contributors |
 | `tests/test_runtime_install.py` | Original | MIT, The Leptron contributors |

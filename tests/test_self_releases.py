@@ -70,7 +70,9 @@ class SelfReleases(HomeTestCase):
         before = inventory(self.home)
         active = self.leptron_json("self", "status", "--json", program=folder / "bin/leptron")
         self.assertTrue(active["managed"])
-        self.assertTrue(active["rollback_available"])
+        # Minimal records identify the versions but cannot pass installer verification.
+        self.assertFalse(active["rollback_available"])
+        self.assertEqual(active["rollback_reason"], "command-owner")
         self.assertEqual(active["previous_version"], "0.1.0-dev.23")
         for program in (previous, ROOT):
             status = self.leptron_json("self", "status", "--json", program=program / "bin/leptron")

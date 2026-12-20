@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import tempfile
 
@@ -41,7 +42,7 @@ def select(args, transport):
 
 
 def preflight(layout, operation):
-    if not self_releases.status()["managed"]:
+    if not self_releases.inventory()["managed"]:
         raise ReleaseError("unmanaged-installation", "Run the active, installed Leptron CLI.")
     state, _ = installer.installation_state(layout, operation)
     if state["current"] != leptron.__version__:
@@ -97,10 +98,24 @@ def handoff(script, archive, plan, digest):
                                   or reply.get("state") != ("installed" if archive else "rolled-back")):
         return unknown("The installer did not confirm the reviewed activation.")
     result = dict(reply, source="leptron", installer=reply, installer_exit=child.returncode, operation=plan["operation"])
+    if reply.get("state") == "cancelled" and reply.get("recovery") == "restored":
+        result.update(status="error", reason="activation-failed")
+        return 1, result
     return (3 if child.returncode == 4 else child.returncode), result
 
 
 def run(args, transport=None):
+    # Unwind subprocess.run (kill and reap) before ExitStack removes its inputs.
+    previous = signal.signal(signal.SIGTERM, signal.default_int_handler)
+    try:
+        return _run(args, transport)
+    except KeyboardInterrupt:
+        return unknown("Self-management was interrupted.")
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def _run(args, transport):
     if args.yes != (args.expect is not None) or (args.expect is not None and
                                                 not re.fullmatch("[a-f0-9]{64}", args.expect)):
         raise ReleaseError("confirmation-required", "Checked execution requires --yes --expect DIGEST.")

@@ -230,14 +230,22 @@ candidates; one that fits none is refused (`unknown-runtime`).
 ## Leptron itself
 
 The three discovery commands below are read-only. They need no Lepton Runtime, Steam,
-Podman, Qt or signing tools. They never fetch artifacts or check in the background.
+Podman or Qt. They never fetch artifacts or check in the background.
+An enrolled installation uses OpenSSH `ssh-keygen -Y verify` to establish
+local rollback eligibility. Missing verification support disables rollback
+while leaving the inventory readable.
 
 - `self status` reads only the local installation. It reports `running_version`,
   `program`, `mode` (source or installed), `managed`, `active_version`,
   `previous_version` and `rollback_available`. Unrecognised links give null
   versions. Managed means this process runs from the active version with
-  matching installation records. Rollback availability indicates a distinct
-  recorded previous installation. Neither field proves integrity or trust.
+  matching installation records. The previous version is inventory.
+  `rollback_available` requires a successful local installer review, including
+  command ownership, integrity and the current trust policy. `rollback_reason`
+  is null on success or gives a reason such as `signature-invalid`,
+  `no-rollback` or `recovery-required`. `recovery_required` indicates an
+  outstanding installer journal or trust write. Always preview again before
+  execution.
 - `self available` reads the public `pjohno/leptron` GitHub release list.
   It returns `releases` in descending SemVer order with `tag`, `version` and
   `prerelease`. Its `state` is `available`, `no-releases` or `no-stable-releases`.
@@ -301,6 +309,48 @@ reply gives `reason: "outcome-unknown"` with unknown recovery requirements.
 Do not repeat a change blindly. Check `self status` and use a trusted
 standalone installer's `--recover --json` for an unknown result or a pending
 transaction. Review the resulting state before planning any further action.
+
+### Reading self-management JSON in a frontend
+
+For valid update and rollback requests use the top-level `operation`,
+`status`, `state` and `reason`. The nested installer response is preserved.
+
+| Result | Meaning |
+|---|---|
+| `ok`, `planned` | Show the plan and request confirmation. |
+| `ok`, `installed` or `rolled-back` | Activation verified. `restart_required` is true for a running GUI. |
+| `busy` | Another writer holds the lock. Refresh status when it finishes. |
+| `refused` | The operation was declined. Inspect the reason and obtain a fresh preview. |
+| `error`, `activation-failed` | The installer restored the old links after failed activation. |
+| `error`, `outcome-unknown` | The final state needs reconciliation. Restart and recovery flags are null. |
+| Other `error` | Show the failure and inspect recovery requirements. |
+
+Check `recovery_required` independently. True requires recovery, false means
+no recovery was reported and null means uncertain. For missing or invalid CLI
+output after execution, treat the outcome as unknown too. After recovery
+compare the active version to the running version before resuming GUI work.
+Never infer success from the exit code alone.
+
+### Repeat the isolated CLI qualification
+
+On a build host with the normal distribution toolchain and OpenSSH, run
+the following from the repository root. Choose a new private output path.
+
+```sh
+work=$(mktemp -d)
+python3 -I tests/test_self_lifecycle.py --prepare "$work/bundle"
+python3 -I "$work/bundle/qualify.py" -v
+```
+
+Copy the complete trusted test bundle to a private directory on the target
+and run `python3 -I qualify.py -v` there. Expect six passing tests. The
+bundle includes an intentionally broken test release. Never use its installers
+directly against a real home. The harness creates disposable homes, starts a
+loopback HTTPS server, verifies signed test artifacts and checks interruption
+and recovery. It needs Linux with procfs, Python, standard shell utilities,
+OpenSSH and the OpenSSL command for temporary TLS certificates. Normal
+updates use Python HTTPS and OpenSSH without the OpenSSL command.
+Private signing keys stay in temporary build storage and are discarded.
 
 ## Lepton Runtime releases and trust
 

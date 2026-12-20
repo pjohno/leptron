@@ -153,14 +153,18 @@ def cmd_self_change(args):
     from leptron import installer, self_update
     try:
         code, result = self_update.run(args)
-    except releases.ReleaseError as exc:
-        failed = exc.reason in ("malformed-response", "network", "rate-limit", "download", "incomplete-discovery")
-        return local_failure(args, "Leptron self-management failed", exc.reason, exc, error=failed,
-                             data={"recovery_required": exc.reason == "recovery-required"})
-    except installer.Refused as exc:
-        return local_failure(args, "Cannot review installation", "installation", exc)
-    except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
-        return local_failure(args, "Cannot review installation", "installation", exc, error=True)
+    except (releases.ReleaseError, installer.Refused, OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
+        reason = getattr(exc, "reason", "installation")
+        failed = (not isinstance(exc, (installer.Refused, releases.ReleaseError)) or reason in
+                  ("malformed-response", "network", "rate-limit", "download", "incomplete-discovery",
+                   "staging", "incomplete", "no-ssh-keygen"))
+        code = EXIT_ERROR if failed else EXIT_REFUSED
+        result = {"status": "error" if failed else "refused", "reason": reason, "source": "leptron",
+                  "message": str(exc), "recovery_required": reason == "recovery-required"}
+    uncertain = result.get("state") == "unknown"
+    result.setdefault("recovery_required", False if not code else None)
+    result.update(operation=args.self_command, restart_required=None if uncertain else
+                  result.get("state") in ("installed", "rolled-back"))
     if code:
         result.update(title="Leptron self-management did not complete", actions=[],
                       data={"recovery_required": result.get("recovery_required")})

@@ -35,14 +35,39 @@ def linked_version(link):
     return None
 
 
-def status():
+def inventory():
     program = installation.program_state()
     current = linked_version(paths.current_link())
     previous = linked_version(paths.previous_link())
     managed = bool(program["active"] and current == leptron.__version__)
     return {"running_version": leptron.__version__, "program": program["program"],
             "mode": program["mode"], "managed": managed, "active_version": current,
-            "previous_version": previous, "rollback_available": bool(current and previous and previous != current)}
+            "previous_version": previous}
+
+
+def status():
+    from leptron import installer
+    result = inventory()
+    layout = installer.Layout()
+    pending = installer.recovery_required(layout)
+    reason = None
+    if pending:
+        reason = "recovery-required"
+    elif not result["managed"]:
+        reason = "unmanaged-installation"
+    elif result["previous_version"] in (None, result["active_version"]):
+        reason = "no-rollback"
+    else:
+        try:
+            plan = installer.review(layout, "rollback", None, None)
+            if (plan["target"] != result["previous_version"]
+                    or plan["installation"]["current"] != result["active_version"]):
+                reason = "plan-changed"
+        except ReleaseError as exc:
+            reason = exc.reason
+        except (installer.Refused, OSError, ValueError, KeyError, TypeError, RecursionError):
+            reason = "installation"
+    return dict(result, rollback_available=reason is None, rollback_reason=reason, recovery_required=pending)
 
 
 def malformed(message):
