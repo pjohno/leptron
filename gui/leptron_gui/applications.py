@@ -28,7 +28,7 @@ class Applications(QWidget):
     def __init__(self, host, cli):
         super().__init__()
         self.host = host
-        self.job = Query(cli, "app-install", self)
+        self.job = Query(cli, "app-install", self, cache=host.cache)
         self.job.completed.connect(self.received)
         self.phase = None
         self.uncertain = False

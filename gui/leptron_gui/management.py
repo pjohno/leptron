@@ -33,7 +33,7 @@ class Management(QWidget):
     def __init__(self, window, cli, icon):
         super().__init__()
         self.host = window
-        self.job = Query(cli, "status", self)
+        self.job = Query(cli, "status", self, cache=window.cache)
         self.job.completed.connect(self.received)
         self.info = self.target = self.phase = None
         self.locked = self.uncertain = False
@@ -109,9 +109,10 @@ class Management(QWidget):
 
     def controls(self):
         ready = not self.phase and not self.locked and not any(q.busy for q in self.host.queries)
-        ready = ready and not self.host.runtimes.phase and not self.host.apps.phase
+        ready = ready and not self.host.runtimes.phase and not self.host.apps.phase and not self.host.setup.phase
         self.host.refresh.setEnabled(ready)
         ready = ready and not self.host.runtimes.uncertain and not self.host.apps.uncertain
+        self.host.setup.controls(ready)
         self.host.apps.controls(ready)
         ready = ready and not self.host.apps.play.pid and not self.host.apps.play.active
         self.host.runtimes.controls(ready)
@@ -299,6 +300,7 @@ class Management(QWidget):
     def relaunch(self):
         for job in self.host.jobs:
             job.cache.remove()
+        self.host.cache.remove()
         try:
             os.execv(sys.executable, [sys.executable, *(sys.orig_argv[1:] if PACKAGED else sys.argv)])
         except OSError as exc:

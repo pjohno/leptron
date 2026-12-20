@@ -3,17 +3,34 @@
 """Leptron management and runtime inventory."""
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTemporaryDir
 from PySide6.QtGui import QIcon, QKeySequence
 from PySide6.QtWidgets import (
-    QHBoxLayout, QListWidget, QMainWindow, QPushButton,
+    QHBoxLayout, QListWidget, QMainWindow, QProgressBar, QPushButton,
     QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from .applications import Applications
 from .client import Query
-from .management import Management
+from .library import LibrarySetup
+from .management import Management, label
 from .runtimes import Runtimes
+
+
+def loading_page():
+    page = QWidget()
+    layout = QVBoxLayout(page)
+    layout.addStretch()
+    layout.addWidget(label("Starting Leptron", True), alignment=Qt.AlignmentFlag.AlignHCenter)
+    progress = QProgressBar()
+    progress.setRange(0, 0)
+    progress.setMaximumWidth(320)
+    layout.addWidget(progress, alignment=Qt.AlignmentFlag.AlignHCenter)
+    text = label("Looking for installed runtimes and reading your Android Library…")
+    text.setAlignment(Qt.AlignmentFlag.AlignHCenter)
+    layout.addWidget(text)
+    layout.addStretch(2)
+    return page
 
 
 class Window(QMainWindow):
@@ -25,6 +42,7 @@ class Window(QMainWindow):
         theme = "dark" if self.palette().window().color().lightness() < 128 else "light"
         icon = QIcon(str(artwork / f"leptron-icon-{theme}.svg"))
         self.setWindowIcon(icon)
+        self.cache = QTemporaryDir()
         body = QWidget()
         self.setCentralWidget(body)
         layout = QHBoxLayout(body)
@@ -40,8 +58,14 @@ class Window(QMainWindow):
         self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
 
         self.management = Management(self, cli, icon)
+        # Applications slot: loading, first-run Library choice, then the Library itself.
+        self.home = QStackedWidget()
+        self.loading = loading_page()
+        self.setup = LibrarySetup(self, cli)
         self.apps = Applications(self, cli)
-        self.pages.addWidget(self.apps)
+        for page in (self.loading, self.setup, self.apps):
+            self.home.addWidget(page)
+        self.pages.addWidget(self.home)
         self.version = self.management.version
 
         self.runtimes = Runtimes(self, cli)
@@ -52,26 +76,32 @@ class Window(QMainWindow):
 
         self.refresh = QPushButton("Refresh")
         self.refresh.setShortcut(QKeySequence(QKeySequence.StandardKey.Refresh))
-        self.refresh.clicked.connect(self.reload)
+        self.refresh.clicked.connect(lambda: self.reload())
         right.addWidget(self.refresh, alignment=Qt.AlignmentFlag.AlignRight)
-        self.queries = [Query(cli, "version", self), Query(cli, "runtimes", self),
-                        Query(cli, "apps", self), Query(cli, "profiles", self)]
+        self.queries = [Query(cli, kind, self, cache=self.cache)
+                        for kind in ("version", "runtimes", "apps", "profiles", "library")]
         for kind in ("menu", "steam"):
-            query = Query(cli, kind, self)
+            query = Query(cli, kind, self, cache=self.cache)
             query.completed.connect(lambda data, error, key=kind: self.show_shortcuts(key, data, error))
             self.queries.append(query)
         self.jobs = [*self.queries, self.apps.job, self.apps.play.lookup, self.apps.play.sessions,
-                     self.management.job, self.runtimes.job]
+                     self.management.job, self.runtimes.job, self.setup.job]
         self.queries[0].completed.connect(self.show_version)
         self.queries[1].completed.connect(self.show_inventory)
         self.queries[2].completed.connect(self.show_apps)
         self.queries[3].completed.connect(self.show_profiles)
+        self.queries[4].completed.connect(self.show_library)
         self.closing = False
-        self.reload()
+        self.library = None
+        self.reload(starting=True)
 
-    def reload(self):
-        if self.management.locked or self.management.phase or self.runtimes.phase or self.apps.phase:
+    def reload(self, starting=False):
+        if (self.management.locked or self.management.phase or self.runtimes.phase or self.apps.phase
+                or self.setup.phase):
             return
+        if starting:
+            self.home.setCurrentWidget(self.loading)
+        self.library = None
         self.refresh.setEnabled(False)
         self.version.setText("Loading CLI version…")
         self.status.show()
@@ -89,6 +119,21 @@ class Window(QMainWindow):
                     self.close()
             else:
                 self.management.controls()
+                self.present()
+
+    def present(self):
+        unconfigured = bool(self.library and self.library.get("state") == "unconfigured")
+        if self.setup.phase or (unconfigured and not self.apps.phase):
+            self.home.setCurrentWidget(self.setup)
+        else:
+            self.home.setCurrentWidget(self.apps)
+
+    def show_library(self, data, error):
+        # An unreadable selection report keeps the Applications page and its CLI message.
+        if not error and isinstance(data.get("state"), str) and isinstance(data.get("candidates"), list):
+            self.library = data
+            self.setup.inventory(data)
+        self.settled()
 
     def show_version(self, version, error):
         if not self.management.info:
@@ -116,7 +161,7 @@ class Window(QMainWindow):
             event.ignore()
             self.nav.setCurrentRow(1)
             return
-        if self.apps.phase:
+        if self.apps.phase or self.setup.phase:
             event.ignore()
             self.nav.setCurrentRow(0)
             return

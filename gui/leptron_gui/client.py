@@ -9,7 +9,7 @@ from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTemporaryDir
 COMMANDS = {"menu": ["menu", "list", "--json"], "steam": ["steam", "list", "--json"],
             "profiles": ["profile", "list", "--details", "--json"],
             "apps": ["list", "--json"], "version": ["version", "--json"],
-            "runtimes": ["runtime", "list", "--all", "--json"]}
+            "runtimes": ["runtime", "list", "--all", "--json"], "library": ["library", "--json"]}
 LIMIT = 4 * 1024 * 1024
 
 
@@ -84,7 +84,7 @@ def decode(query, output, code, digest=None):
             raise ValueError("Incompatible Leptron version response.")
         return version
 
-    if query in ("apps", "profiles", "menu", "steam"):
+    if query in ("apps", "profiles", "menu", "steam", "library"):
         return reply
     rows, notes, steam = (reply.get(key) for key in ("runtimes", "notes", "steam"))
     if not isinstance(rows, list) or not isinstance(notes, list) or not isinstance(steam, dict):
@@ -102,10 +102,11 @@ def decode(query, output, code, digest=None):
 class Query(QObject):
     completed = Signal(object, str)
 
-    def __init__(self, cli, query, parent=None, timeout=120000):
+    def __init__(self, cli, query, parent=None, timeout=120000, cache=None):
         super().__init__(parent)
         self.cli, self.query = cli, query
-        self.cache = QTemporaryDir()
+        # One window shares a private cache, so Runtimes are described once, not per request.
+        self.cache = QTemporaryDir() if cache is None else cache
         self.process = QProcess(self)
         self.process.setStandardInputFile(QProcess.nullDevice())
         self.process.setStandardErrorFile(QProcess.nullDevice())

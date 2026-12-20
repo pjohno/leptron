@@ -16,7 +16,7 @@ class Play(QWidget):
     def __init__(self, page, cli):
         super().__init__()
         self.page = page
-        self.sessions = Query(cli, "app-session", self)
+        self.sessions = Query(cli, "app-session", self, cache=page.host.cache)
         self.sessions.completed.connect(self.observed)
         self.active = {}
         self.scanned = None
@@ -25,7 +25,7 @@ class Play(QWidget):
         self.watch = QTimer(self, interval=3000)
         self.watch.timeout.connect(self.scan)
         self.watch.start()
-        self.lookup = Query(cli, "app-runtime", self)
+        self.lookup = Query(cli, "app-runtime", self, cache=page.host.cache)
         self.lookup.completed.connect(self.populate)
         self.request = None
         self.choice = None

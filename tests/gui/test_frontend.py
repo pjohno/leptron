@@ -94,7 +94,8 @@ else:
         self.assertIn("Loading", w.version.text())
         self.assertEqual(w.windowTitle(), "Leptron")
         self.assertEqual([w.nav.item(i).text() for i in range(w.nav.count())], ["Applications", "Runtimes", "Leptron"])
-        self.assertEqual(w.pages.currentWidget(), w.apps)
+        self.assertEqual(w.pages.currentWidget(), w.home)
+        self.assertEqual(w.home.currentWidget(), w.loading)
         w.nav.setCurrentRow(1)
         self.assertEqual(w.pages.currentIndex(), 1)
         wait_until(w.refresh.isEnabled)
@@ -109,6 +110,8 @@ else:
         wait_until(w.refresh.isEnabled)
         self.assertIn("Discovery failed", w.status.text())
         self.assertIn("Incompatible", w.version.text())
+        # Refresh keeps the current page. An unreadable Library report keeps Applications.
+        self.assertEqual(w.home.currentWidget(), w.apps)
 
     def test_runtime_release_choices(self):
         from leptron_gui.runtimes import InstallDialog
@@ -183,6 +186,91 @@ else:
         self.assertFalse(page.install.isEnabled())
         self.assertFalse(page.job.busy)
         self.assertIn("Outcome unknown", page.message.text())
+
+    def private_home(self):
+        home = tempfile.TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.addCleanup(os.environ.__setitem__, "HOME", os.environ["HOME"])
+        os.environ["HOME"] = home.name
+        return Path(home.name)
+
+    def test_startup_shares_one_private_cache(self):
+        w = self.window(ROOT / "bin/leptron")
+        self.assertEqual(w.home.currentWidget(), w.loading)
+        self.assertFalse(w.refresh.isEnabled())
+        paths = {job.cache.path() for job in w.jobs}
+        self.assertEqual(paths, {w.cache.path()})
+        self.assertFalse(Path(w.cache.path()).is_relative_to(self.home.name))
+        wait_until(w.refresh.isEnabled)
+        self.assertNotEqual(w.home.currentWidget(), w.loading)
+        w.refresh.click()
+        self.assertNotEqual(w.home.currentWidget(), w.loading)
+        wait_until(w.refresh.isEnabled)
+
+    def test_first_run_library_create_and_refusal(self):
+        home = self.private_home()
+        w = self.window(ROOT / "bin/leptron")
+        wait_until(w.refresh.isEnabled)
+        page = w.setup
+        self.assertEqual(w.home.currentWidget(), page)
+        self.assertEqual(page.found, [])
+        self.assertTrue(page.select.isEnabled() and page.create.isEnabled())
+        occupied = home / "Occupied"
+        occupied.mkdir()
+        (occupied / "file").write_text("")
+        page.run(["create", str(occupied)])
+        self.assertFalse(page.create.isEnabled())
+        self.assertFalse(w.refresh.isEnabled())
+        self.assertFalse(w.close())
+        wait_until(lambda: not page.phase)
+        self.assertIn("not empty", page.message.text())
+        self.assertEqual(w.home.currentWidget(), page)
+        self.assertTrue(page.create.isEnabled())
+        page.run(["create", str(home / "Android_Library")])
+        wait_until(lambda: w.home.currentWidget() == w.apps)
+        self.assertEqual(w.apps.library.text(), str(home / "Android_Library"))
+        self.assertTrue((home / "Android_Library").is_dir())
+        self.assertTrue(w.apps.add.isEnabled())
+
+    def test_first_run_uses_found_library_and_checks_reply(self):
+        import subprocess
+        home = self.private_home()
+        cli = str(ROOT / "bin/leptron")
+        subprocess.run([cli, "library", "create", "--json"], check=True, capture_output=True)
+        subprocess.run([cli, "library", "disconnect", "--json"], check=True, capture_output=True)
+        w = self.window(cli)
+        wait_until(w.refresh.isEnabled)
+        page = w.setup
+        self.assertEqual(w.home.currentWidget(), page)
+        self.assertEqual([b.text() for b in page.found], ["Use " + str(home / "Android_Library")])
+        page.args = ["use", "/somewhere"]
+        page.phase = "execute"
+        page.received(dict(status="ok", library=dict(state="disconnected", path="/somewhere")), "")
+        self.assertIn("Could not confirm", page.message.text())
+        self.assertIsNone(page.phase)
+        page.found[0].click()
+        wait_until(lambda: w.home.currentWidget() == w.apps)
+        self.assertEqual(w.apps.library.text(), str(home / "Android_Library"))
+
+    def test_create_dialog_location(self):
+        from unittest.mock import patch
+        from leptron_gui.library import CreateDialog
+        home = self.private_home()
+        dialog = CreateDialog(None, str(home / "Android_Library"))
+        self.addCleanup(dialog.deleteLater)
+        self.assertEqual(dialog.location(), str(home / "Android_Library"))
+        dialog.path.setText("relative/path")
+        self.assertFalse(dialog.create.isEnabled())
+        dialog.path.setText("~/Games/Library/ ")
+        self.assertTrue(dialog.create.isEnabled())
+        self.assertEqual(dialog.location(), str(home / "Games/Library"))
+        (home / "Empty").mkdir()
+        (home / "Full").mkdir()
+        (home / "Full/file").write_text("")
+        for chosen, expected in (("Empty", "Empty"), ("Full", "Full/Android_Library")):
+            with patch("leptron_gui.library.folder_dialog", return_value=str(home / chosen)):
+                dialog.browse()
+            self.assertEqual(dialog.location(), str(home / expected))
 
     def catalogue(self):
         w = self.window(ROOT / "bin/leptron")
