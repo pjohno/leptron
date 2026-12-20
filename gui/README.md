@@ -15,8 +15,26 @@ over the CLI version to see its path. The frontend is the development
 source checkout and has no separate release version.
 
 Startup and Refresh read only local information. Runtimes shows discovery
-notes and an inventory with details for the selected row. The GUI uses a
-temporary CLI cache. Applications and Profiles remain disabled.
+notes, versions and installed locations. Hover over a version for its path.
+Applications and Profiles remain disabled.
+
+## Manage runtimes
+
+Choose Install runtime to fetch the release list. Select a version and
+install location. Steam is offered when detected. Include prereleases reveals
+additional choices. Download and review asks the native CLI to verify the
+signed release and check the default destination. Installation uses the
+normal private CLI download cache. Discovery uses a temporary cache.
+
+Check the version, directory and Steam registration effect before choosing
+Install. A newer version installs alongside existing runtimes. Remove
+checks the selected installation and asks for separate confirmation.
+Older runtimes without checked removal stay installed. Resolve any refusal
+before starting another review.
+
+Keep Leptron open during a change. If the outcome is unknown, wait for
+any installer to finish, refresh the inventory and check Steam registration
+before reopening Leptron. There is no automatic retry or recovery.
 
 ## Manage the CLI
 

@@ -61,6 +61,14 @@ def decode(query, output, code, digest=None):
         raise ValueError(f"Invalid JSON from Leptron (exit {code}).") from None
     if not isinstance(reply, dict):
         raise ValueError("Expected a JSON object from Leptron.")
+    if query.startswith("runtime-"):
+        status = reply.get("status")
+        if status == "ok" and code == 0:
+            return reply
+        if (isinstance(status, str) and {"busy": 3, "refused": 3, "confirmation-required": 3, "error": 1}.get(status) == code
+                and all(isinstance(reply.get(k), str) and reply[k] for k in ("reason", "message"))):
+            return reply
+        raise ValueError(f"Unconfirmed runtime response (exit {code}).")
     if query not in COMMANDS:
         return management(reply, code, query, digest)
     if code or reply.get("status") != "ok":
@@ -103,10 +111,13 @@ class Query(QObject):
         self.busy = False
         self.digest = None
 
-    def start(self, operation=None, prereleases=False, digest=None):
+    def start(self, operation=None, prereleases=False, digest=None, runtime_args=None):
         if self.busy:
             return
-        if operation:
+        if runtime_args:
+            self.query = "runtime-" + runtime_args[0]
+            args = ["runtime", *runtime_args, "--json"]
+        elif operation:
             self.query = operation
             args = ["self", operation]
             if prereleases:
@@ -122,13 +133,14 @@ class Query(QObject):
             return
         # The CLI normally persists runtime descriptions. Keep those writes local.
         env = QProcessEnvironment.systemEnvironment()
-        env.insert("XDG_CACHE_HOME", self.cache.path())
+        if self.query != "runtime-install":
+            env.insert("XDG_CACHE_HOME", self.cache.path())
         env.insert("PYTHONDONTWRITEBYTECODE", "1")
         self.process.setProcessEnvironment(env)
         self.output = bytearray()
         self.error = ""
         self.busy = True
-        if not digest:
+        if not digest and self.query not in ("runtime-install", "runtime-remove"):
             self.timer.start()
         self.process.start(self.cli, args)
 

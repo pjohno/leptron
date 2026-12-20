@@ -100,17 +100,90 @@ else:
         self.assertEqual(w.pages.currentIndex(), 1)
         wait_until(w.refresh.isEnabled)
         self.assertIn("dev", w.version.text())
-        self.assertEqual(w.table.rowCount(), 2)
-        self.assertIn("duplicate", w.table.item(0, 1).text())
+        self.assertEqual(len(w.runtimes.buttons), 2)
+        self.assertIn("Duplicate", w.runtimes.grid.itemAtPosition(1, 0).widget().text())
         self.assertIn("Partial scan", w.status.text())
-        w.table.setCurrentCell(1, 0)
-        self.assertIn("<b>Not usable</b>", w.details.text())
+        self.assertIn("<b>Not usable</b>", w.runtimes.grid.itemAtPosition(3, 0).widget().text())
         self.script('print(\'{"status":"ok","runtimes":[{}],"notes":[],"steam":{}}\')')
         w.refresh.click()
-        self.assertEqual(w.table.rowCount(), 0)
+        self.assertEqual(len(w.runtimes.buttons), 0)
         wait_until(w.refresh.isEnabled)
         self.assertIn("Discovery failed", w.status.text())
         self.assertIn("Incompatible", w.version.text())
+
+    def test_runtime_release_choices(self):
+        from leptron_gui.runtimes import InstallDialog
+        release = dict(version="v1.0.0", signed=True, installed=True, size=42, prerelease=False)
+        dialog = InstallDialog(None, [release, dict(release, version="v1.1.0", installed=False, signed=False),
+                                     dict(release, version="v1.2.0-rc.1", installed=False, prerelease=True)], True)
+        self.assertEqual(dialog.versions.count(), 2)
+        self.assertFalse(dialog.review.isEnabled())
+        dialog.versions.setCurrentIndex(1)
+        self.assertFalse(dialog.review.isEnabled())
+        dialog.preview.click()
+        dialog.versions.setCurrentIndex(2)
+        self.assertTrue(dialog.review.isEnabled())
+        self.assertEqual(dialog.destination.currentData(), "steam")
+        dialog.destination.setCurrentIndex(1)
+        self.assertEqual(dialog.destination.currentData(), "standalone")
+        self.assertEqual(dialog.destination.currentText(), "User")
+
+    def test_runtime_refusals_and_preview_identity(self):
+        w = self.window(ROOT / "bin/leptron")
+        wait_until(w.refresh.isEnabled)
+        page = w.runtimes
+        row = dict(version="v1.0.0", root="/a", path="/a", place="standalone", tool_id="one")
+        page.remove(row)
+        self.assertIn("lacks checked", page.message.text())
+        self.assertFalse(page.job.busy)
+        page.row = row
+        page.args = ["remove", "/a"]
+        plan = dict(runtime="/a", version=row["version"], tool_id="one", registration=None,
+                    blockers=["Still in use"])
+        reply = dict(status="ok", state="planned", plan=plan, digest="a" * 64)
+        page.phase = "prepare"
+        page.received(reply, "")
+        self.assertIn("Still in use", page.message.text())
+        plan.update(runtime="/b", blockers=[])
+        page.phase = "prepare"
+        page.received(reply, "")
+        self.assertIn("changed", page.message.text())
+        self.assertFalse(page.job.busy)
+        page.args = ["install", "v1.0.0", "--steam"]
+        page.phase = "prepare"
+        page.received(dict(reply, plan=dict(root="/a", tool_id="one", registration=None,
+                                            trust="unsigned"), operation="install"), "")
+        self.assertIn("changed", page.message.text())
+        self.assertFalse(page.job.busy)
+
+    def test_runtime_confirmation_and_uncertain_result(self):
+        w = self.window(ROOT / "bin/leptron")
+        wait_until(w.refresh.isEnabled)
+        page = w.runtimes
+        page.row = dict(version="v1.0.0", place="standalone", tool_id="one")
+        page.args = ["remove", "/a"]
+        page.phase = "prepare"
+        plan = dict(runtime="/a", version="v1.0.0", tool_id="one", registration=None, blockers=[])
+        QTimer.singleShot(0, lambda: self.app.activeModalWidget().reject())
+        page.received(dict(status="ok", state="planned", plan=plan, digest="a" * 64), "")
+        self.assertIn("Cancelled", page.message.text())
+        self.assertFalse(page.job.busy)
+        page.phase = "execute"
+        w.management.controls()
+        self.assertFalse(w.close())
+        self.assertFalse(w.refresh.isEnabled())
+        self.assertFalse(page.install.isEnabled())
+        w.management.start("check")
+        self.assertFalse(w.management.job.busy)
+        page.job.digest = "a" * 64
+        page.received(dict(status="ok", state="removed", digest="b" * 64, path="/a"), "")
+        self.assertTrue(page.uncertain)
+        self.assertTrue(w.refresh.isEnabled())
+        w.refresh.click()
+        wait_until(w.refresh.isEnabled)
+        self.assertFalse(page.install.isEnabled())
+        self.assertFalse(page.job.busy)
+        self.assertIn("Outcome unknown", page.message.text())
 
     def test_missing_cli(self):
         w = self.window()

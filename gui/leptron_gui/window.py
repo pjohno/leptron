@@ -6,12 +6,13 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon, QKeySequence
 from PySide6.QtWidgets import (
-    QAbstractItemView, QHBoxLayout, QListWidget, QMainWindow, QPushButton,
-    QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QHBoxLayout, QListWidget, QMainWindow, QPushButton,
+    QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from .client import Query
-from .management import Management, label
+from .management import Management
+from .runtimes import Runtimes
 
 
 class Window(QMainWindow):
@@ -43,22 +44,9 @@ class Window(QMainWindow):
         self.pages.addWidget(self.management)
         self.version = self.management.version
 
-        runtimes = QWidget()
-        inventory = QVBoxLayout(runtimes)
-        inventory.addWidget(label("Installed runtimes", True))
-        self.status = label()
-        inventory.addWidget(self.status)
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Runtime", "Status", "Location", "Path"])
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.verticalHeader().hide()
-        self.table.horizontalHeader().setStretchLastSection(True)
-        inventory.addWidget(self.table, 1)
-        self.details = label()
-        inventory.addWidget(self.details)
-        self.table.currentCellChanged.connect(self.show_details)
-        self.pages.addWidget(runtimes)
+        self.runtimes = Runtimes(self, cli)
+        self.pages.addWidget(self.runtimes)
+        self.status = self.runtimes.status
         self.nav.setCurrentRow(0)
 
         self.refresh = QPushButton("Refresh")
@@ -72,13 +60,13 @@ class Window(QMainWindow):
         self.reload()
 
     def reload(self):
-        if self.management.locked or self.management.phase:
+        if self.management.locked or self.management.phase or self.runtimes.phase:
             return
         self.refresh.setEnabled(False)
         self.version.setText("Loading CLI version…")
+        self.status.show()
         self.status.setText("Looking for installed runtimes…")
-        self.table.setRowCount(0)
-        self.details.clear()
+        self.runtimes.clear()
         for query in self.queries:
             query.start()
         self.management.start("status")
@@ -96,44 +84,19 @@ class Window(QMainWindow):
         self.settled()
 
     def show_inventory(self, data, error):
-        if error:
-            self.status.setText("Discovery failed. " + error)
-        else:
-            self.rows = data["runtimes"]
-            notes = [n["message"] for n in data["notes"]]
-            if data["steam"].get("problem"):
-                notes.append(str(data["steam"]["problem"]))
-            if not self.rows:
-                notes.insert(0, "No runtimes reported." if data["notes"] else "No installed runtimes found.")
-            self.status.setText("\n".join(notes))
-            self.table.setRowCount(len(self.rows))
-            for i, row in enumerate(self.rows):
-                name = row.get("version") or row.get("tool_id") or row.get("display_name") or "Unknown"
-                state = {"attention": "Needs attention", "older": "Older"}.get(
-                    row["state"], row["state"].capitalize())
-                if row["duplicate"]:
-                    state += " (duplicate)"
-                place = "Steam" if row["place"] == "steam" else row["place"].capitalize()
-                for j, value in enumerate((name, state, place, row["path"])):
-                    item = QTableWidgetItem(str(value))
-                    self.table.setItem(i, j, item)
-            self.table.resizeColumnsToContents()
-            if self.rows:
-                self.table.setCurrentCell(0, 0)
+        self.runtimes.inventory(data, error)
         self.settled()
 
-    def show_details(self, index, *_):
-        if index >= 0:
-            row = self.rows[index]
-            self.details.setText("\n".join(str(s) for s in
-                                          (row["path"], row.get("message") or row.get("reason")) if s))
-
     def closeEvent(self, event):
+        if self.runtimes.phase in ("choose", "prepare", "confirm", "execute"):
+            event.ignore()
+            self.nav.setCurrentRow(1)
+            return
         if self.management.phase in ("execute", "confirm"):
             event.ignore()
             self.nav.setCurrentRow(0)
             return
-        busy = [q for q in [*self.queries, self.management.job] if q.busy]
+        busy = [q for q in [*self.queries, self.management.job, self.runtimes.job] if q.busy]
         if busy:
             event.ignore()
             self.closing = True

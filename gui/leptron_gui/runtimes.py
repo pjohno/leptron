@@ -1,0 +1,329 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Leptron contributors
+"""Runtime presentation. Only the native CLI prepares and executes changes."""
+import os
+import re
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
+    QHBoxLayout, QGridLayout, QMessageBox, QProgressBar, QPushButton, QScrollArea,
+    QVBoxLayout, QWidget,
+)
+
+from .client import Query
+from .management import label
+
+
+def location(place):
+    return "User" if place == "standalone" else place.capitalize()
+
+
+class InstallDialog(QDialog):
+    def __init__(self, parent, releases, steam):
+        super().__init__(parent)
+        self.setWindowTitle("Install runtime")
+        self.setMinimumWidth(360)
+        self.releases = releases
+        form = QFormLayout(self)
+        self.versions = QComboBox()
+        self.versions.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.preview = QCheckBox("Include prereleases")
+        self.destination = QComboBox()
+        if steam:
+            self.destination.addItem("Steam", "steam")
+        self.destination.addItem("User", "standalone")
+        form.addRow("Version", self.versions)
+        form.addRow("", self.preview)
+        form.addRow("Install location", self.destination)
+        self.note = label()
+        form.addRow(self.note)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        self.review = buttons.addButton("Download and review", QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+        self.preview.toggled.connect(self.populate)
+        self.versions.currentIndexChanged.connect(self.describe)
+        self.populate()
+
+    def populate(self):
+        self.versions.clear()
+        for item in self.releases:
+            if self.preview.isChecked() or not item["prerelease"]:
+                self.versions.addItem(item["version"], item)
+        self.describe()
+
+    def describe(self):
+        item = self.versions.currentData()
+        self.review.setEnabled(False)
+        if not item:
+            text = "No releases available for this selection."
+        elif item["installed"]:
+            text = "This version is already installed."
+        elif not item["signed"]:
+            text = "This release has no signature. Choose a signed version."
+        else:
+            size = f'{item["size"] / 1e6:.1f} MB' if item.get("size") else "Size unknown"
+            text = f"{size} · You’ll confirm after verification. Existing versions stay installed."
+            self.review.setEnabled(True)
+        self.note.setText(text)
+
+
+class Runtimes(QWidget):
+    def __init__(self, host, cli):
+        super().__init__()
+        self.host = host
+        self.job = Query(cli, "runtime-available", self)
+        self.job.completed.connect(self.received)
+        self.phase = None
+        self.uncertain = False
+        self.operations = []
+        self.steam = False
+        outer = QVBoxLayout(self)
+        top = QHBoxLayout()
+        top.addWidget(label("Installed runtimes", True), 1)
+        self.install = QPushButton("Install runtime")
+        self.install.clicked.connect(self.browse)
+        top.addWidget(self.install)
+        outer.addLayout(top)
+        self.status = label()
+        outer.addWidget(self.status)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        outer.addWidget(self.scroll, 1)
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 0)
+        outer.addWidget(self.progress)
+        self.message = label()
+        outer.addWidget(self.message)
+        self.diagnostic = QPushButton("Details…")
+        self.diagnostic.clicked.connect(self.show_error)
+        outer.addWidget(self.diagnostic, alignment=Qt.AlignmentFlag.AlignLeft)
+        self.report("")
+        self.clear()
+
+    def report(self, text, detail=""):
+        self.message.setText(text)
+        self.message.setVisible(bool(text))
+        self.error = detail
+        self.diagnostic.setVisible(bool(detail))
+
+    def show_error(self):
+        box = QMessageBox(self)
+        box.setWindowTitle("Runtime details")
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(self.error)
+        box.exec()
+        box.deleteLater()
+
+    def controls(self, ready):
+        self.progress.setVisible(self.phase in ("available", "prepare", "execute"))
+        enabled = ready and not self.uncertain
+        self.install.setEnabled(enabled and "install-signed" in self.operations)
+        for button in self.buttons:
+            button.setEnabled(enabled and "remove-registered" in self.operations)
+
+    def clear(self):
+        self.buttons = []
+        self.operations = []
+        body = QWidget()
+        self.grid = QGridLayout(body)
+        self.grid.setAlignment(Qt.AlignmentFlag.AlignTop)
+        self.grid.setColumnStretch(0, 1)
+        self.grid.setColumnStretch(1, 1)
+        self.grid.setVerticalSpacing(12)
+        self.scroll.setWidget(body)
+        self.controls(False)
+
+    def inventory(self, data, error):
+        if error:
+            self.status.setText("Discovery failed. " + error)
+            return
+        rows = data["runtimes"]
+        ops = data.get("runtime_operations")
+        self.operations = ops if isinstance(ops, list) else []
+        self.steam = data["steam"].get("state") == "found"
+        notes = [n["message"] for n in data["notes"]]
+        if data["steam"].get("problem"):
+            notes.append(str(data["steam"]["problem"]))
+        if not rows:
+            notes.insert(0, "No runtimes reported." if data["notes"] else "No installed runtimes found.")
+        if not self.operations:
+            notes.append("Update the Leptron CLI to manage runtimes.")
+        self.status.setText("\n".join(notes))
+        self.status.setVisible(bool(notes))
+        for i, row in enumerate(rows):
+            name = str(row.get("version") or row.get("tool_id") or row.get("display_name") or "Unknown")
+            version = label(name)
+            version.setToolTip(row["path"])
+            self.grid.addWidget(version, i * 2, 0)
+            installed = label(location(row["place"]))
+            installed.setToolTip("Installed location · " + row["path"])
+            self.grid.addWidget(installed, i * 2, 1)
+            button = QPushButton("Remove")
+            button.setAccessibleName(f"Remove {name} ({location(row['place'])})")
+            button.setEnabled(False)
+            button.clicked.connect(lambda checked=False, entry=row: self.remove(entry))
+            self.grid.addWidget(button, i * 2, 2)
+            self.buttons.append(button)
+            if row["duplicate"] or row["state"] != "ready":
+                status = "Duplicate tool ID" if row["duplicate"] else row["state"].capitalize()
+                note = row.get("message") or row.get("reason") or ""
+                self.grid.addWidget(label(f"{status} · {row['path']}\n{note}".strip()), i * 2 + 1, 0, 1, 3)
+
+    def browse(self):
+        if self.install.isEnabled():
+            self.run("available", ["available", "--prereleases"], "Checking available versions…")
+
+    def remove(self, row):
+        if self.phase or self.uncertain or not self.host.refresh.isEnabled():
+            return
+        desc = row.get("describe") or {}
+        if (not isinstance(desc, dict) or not isinstance(desc.get("capabilities"), list)
+                or "runtime-remove-registered" not in desc["capabilities"]):
+            self.report("This runtime lacks checked removal support. It will stay installed.")
+            return
+        if not row.get("root") or row["root"] != row["path"]:
+            self.report("This installation has no unique managed location. It will stay installed.")
+            return
+        self.row = row
+        self.run("prepare", ["remove", row["root"]], "Checking whether this runtime can be removed…")
+
+    def run(self, phase, args, text, digest=None):
+        self.phase = phase
+        self.args = args
+        self.report(text)
+        self.host.management.controls()
+        request = list(args)
+        if digest:
+            request.extend(["--yes", "--expect", digest])
+        elif phase == "prepare":
+            request.append("--prepare" if args[0] == "install" else "--dry-run")
+        self.job.start(runtime_args=request, digest=digest)
+
+    def finish(self, text="", detail="", refresh=False):
+        self.phase = None
+        self.report(text, detail)
+        if refresh:
+            self.host.reload()
+        else:
+            self.host.settled()
+
+    def received(self, data, error):
+        if self.host.closing:
+            self.finish()
+            return
+        executing = self.phase == "execute"
+        if error or data["status"] != "ok":
+            reason = (data or {}).get("reason")
+            detail = error or data["message"]
+            if executing and (error or reason == "outcome-unknown" or data["status"] == "error"):
+                self.unknown(detail)
+            else:
+                self.finish(detail, str(reason or error))
+            return
+        try:
+            if self.phase == "available":
+                self.choose(data["releases"])
+            elif executing:
+                self.completed(data)
+            else:
+                self.confirm(data)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            if executing:
+                self.unknown("The result did not match the confirmed operation.")
+            else:
+                self.finish("Incomplete or changed CLI response. Refresh and review again.")
+
+    def unknown(self, detail):
+        self.uncertain = True
+        self.finish("Outcome unknown. Check installed runtimes and Steam registration before retrying. "
+                    "Changes are disabled until you reopen Leptron.", detail)
+
+    def choose(self, releases):
+        if not isinstance(releases, list) or any(
+                not isinstance(r["version"], str) or not re.fullmatch(r"v?\d+\.\d+\.\d+[-.\w]*", r["version"])
+                or not all(isinstance(r[k], bool) for k in ("prerelease", "installed", "signed"))
+                or type(r["size"]) is not int or not 0 <= r["size"] < 2**63 for r in releases):
+            raise ValueError
+        self.report("")
+        self.phase = "choose"
+        self.host.management.controls()
+        dialog = InstallDialog(self, releases, self.steam)
+        if not dialog.exec() or not dialog.review.isEnabled():
+            self.finish()
+        else:
+            self.run("prepare", ["install", dialog.versions.currentText(), "--" + dialog.destination.currentData()],
+                     "Downloading and verifying the runtime…")
+        dialog.deleteLater()
+
+    def confirm(self, data):
+        plan = data["plan"]
+        digest = data["digest"]
+        root = plan["root" if self.args[0] == "install" else "runtime"]
+        if (data["state"] != "planned" or not re.fullmatch("[0-9a-f]{64}", digest)
+                or not isinstance(root, str) or not os.path.isabs(root)
+                or not isinstance(plan["tool_id"], str) or not plan["tool_id"]
+                or (plan["registration"] is not None and not os.path.isabs(plan["registration"]))):
+            raise ValueError
+        if self.args[0] == "install":
+            action = "Install"
+            version = self.args[1]
+            layout = self.args[2][2:]
+            if (data["operation"] != "install" or plan["trust"] != "signed" or plan["reinstall"] is not False
+                    or not all(isinstance(plan[k], str) and plan[k] for k in ("image_id", "base_id"))
+                    or len(plan["hashes"]) != 2
+                    or not all(re.fullmatch("[0-9a-f]{64}", h) for h in plan["hashes"].values())
+                    or plan["source"] != version or plan["release"]["version"] != version
+                    or plan["layout"] != layout or plan["bundle_id"].lstrip("v") != version.lstrip("v")):
+                raise ValueError
+            note = "Existing versions and application preferences will be kept."
+        else:
+            action = "Remove"
+            version = self.row["version"]
+            layout = self.row["place"]
+            if (root != self.args[1] or plan["tool_id"] != self.row["tool_id"] or plan["version"] != version
+                    or plan["registration"] != self.row.get("registration") or not isinstance(plan["blockers"], list)):
+                raise ValueError
+            if plan["blockers"]:
+                self.finish("Cannot remove this runtime. " + plan["blockers"][0], "\n".join(plan["blockers"]))
+                return
+            note = "Application profiles will be kept."
+        registration = plan["registration"]
+        if registration:
+            note += "\nSteam registration will be " + ("added." if action == "Install" else "removed.")
+        self.report("")
+        self.phase = "confirm"
+        self.host.management.controls()
+        box = QMessageBox(self)
+        box.setWindowTitle(action + " runtime")
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText(f"{action} runtime {version} ({location(layout)})?")
+        box.setInformativeText(root + "\n\n" + note)
+        accept = box.addButton(action, QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Cancel))
+        box.exec()
+        box.deleteLater()
+        if box.clickedButton() != accept:
+            self.finish("Cancelled. No installation was changed.")
+            return
+        self.plan = plan
+        self.run("execute", self.args, "Applying the confirmed change. Please keep Leptron open.", digest)
+
+    def completed(self, data):
+        if data["digest"] != self.job.digest:
+            raise ValueError
+        if self.args[0] == "install":
+            if (data["operation"] != "install" or data["state"] != "installed"
+                    or data["plan"] != self.plan or data["check"]["status"] != "ok"
+                    or data["installed"]["root"] != self.plan["root"]):
+                raise ValueError
+            text = f"Runtime {self.args[1]} installed."
+            if self.plan["registration"]:
+                text += " Restart Steam to refresh its compatibility tools."
+        else:
+            if data["state"] != "removed" or data["path"] != self.args[1]:
+                raise ValueError
+            text = f"Runtime {self.row['version']} removed."
+        self.finish(text, refresh=True)
