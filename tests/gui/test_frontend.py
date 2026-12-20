@@ -479,6 +479,32 @@ else:
             page.received(refusal, "")
             self.assertIn("Delete its App Profile first", page.message.text())
 
+    def test_damaged_retained_record_and_backup_still_offer_deletion(self):
+        from unittest.mock import patch
+        page = self.catalogue()
+        package = page.selected
+        path = "/library/compatdata/" + package
+        item = dict(package=package, kind="retained", profile=path, state="present", identity=[1, 2], size=None)
+        page.profiles.pending = ("retained", item)
+        plan = dict(action="remove-unverified", package=package, library="/library", id="lib",
+                    profile=[1, 2, path], ownership="unverified", app_present=False, receipts=[])
+        with patch.object(page.job, "start") as start:
+            page.preview(["profile", "remove", package])
+            page.received(dict(status="refused", reason="retained-identity", message="Record mismatch."), "")
+            start.assert_called_with(app_args=["profile", "remove", package, "canonical", "--unverified"])
+            self.assertEqual(page.profiles.review(dict(state="planned", plan=plan, digest="a" * 64))[1],
+                             "Delete unverified data")
+            page.finish("")
+            page.profiles.pending = ("other", dict(package=package, profile="/elsewhere", state="present"))
+            page.preview(["profile", "remove", "/elsewhere"])
+            page.received(dict(status="refused", reason="profile-unknown", message="Not found."), "")
+            self.assertEqual(start.call_count, 3)
+            self.assertIn("Not found", page.message.text())
+        page.profiles.entries.clear()
+        page.profiles.choices.clear()
+        page.profiles.add(dict(package=package, id=package + "/x", damaged=True), "backup")
+        self.assertIn("(damaged)", page.profiles.choices.itemText(0))
+
     def test_backup_deletion_binds_target_and_marker(self):
         page = self.catalogue()
         key = page.selected + "/id"

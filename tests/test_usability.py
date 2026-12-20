@@ -341,6 +341,15 @@ class RuntimeFlows(HomeTestCase):
         self.assertEqual(reply["reason"], "profile-ownership-unknown")
         self.assertIn("leptron profile remove com.example.game canonical --unverified", reply["message"])
 
+    def test_damaged_retained_record_refusal_names_the_unverified_removal(self):
+        refusal = {"status": "refused", "reason": "retained-identity", "source": "runtime", "exit_code": 3,
+                   "message": "The retained profile record does not match the connected data.",
+                   "result": {"status": "refused", "reason": "retained-identity"}}
+        with mock.patch("leptron.runtime.call", return_value=refusal):
+            code, out, _ = self.main("profile", "remove", "com.example.game", "--json")
+        self.assertEqual(code, 3)
+        self.assertIn("leptron profile remove com.example.game canonical --unverified", json.loads(out)["message"])
+
     def test_uninstall_falls_back_when_the_preferred_runtime_is_gone(self):
         from leptron import application, transactions
 

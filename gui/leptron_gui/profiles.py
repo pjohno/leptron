@@ -86,6 +86,8 @@ class Profiles(QWidget):
                  "backup": "Backup", "other": "Other data"}.get(kind, "Unverified profile")
         if kind == "backup":
             title += " " + str(item.get("time") or item.get("id"))[:16].replace("T", " ")
+            if item.get("damaged"):
+                title += " (damaged)"
         if kind == "other":
             title += " · " + str(item.get("origin", ""))
         self.entries.append((kind, item))
@@ -133,9 +135,10 @@ class Profiles(QWidget):
             name = "backup"
         else:
             unverified = "--unverified" in self.page.args
-            if unverified and kind != "canonical":
+            if unverified and kind not in ("canonical", "retained"):
                 raise ValueError
-            action = ("remove-unverified" if unverified else "remove-canonical") if kind == "canonical" else "remove"
+            action = ("remove-unverified" if unverified else
+                      "remove-canonical" if kind == "canonical" else "remove")
             if (plan["action"] != action or plan["package"] != package
                     or (plan["library"], plan["id"]) != (root, marker)):
                 raise ValueError
@@ -146,12 +149,13 @@ class Profiles(QWidget):
                 raise ValueError
             elif plan["profile"][:2] != item["identity"]:
                 raise ValueError
-            elif kind == "retained" and (plan["retained"]["path"] != path or plan["revision"] is not None):
+            elif kind == "retained" and not unverified and (plan["retained"]["path"] != path
+                                                            or plan["revision"] is not None):
                 raise ValueError
             if unverified and (plan["profile"][2] != path or plan["ownership"] != "unverified"):
                 raise ValueError
             name = "profile"
-        if kind == "canonical" and "--unverified" in self.page.args:
+        if kind in ("canonical", "retained") and "--unverified" in self.page.args:
             return (data["digest"], "Delete unverified data",
                     f"Leptron cannot verify who made the App Profile for {package}. Delete it permanently anyway?",
                     f"{path}\n\nThis data may come from an older Lepton version. It cannot be checked, "

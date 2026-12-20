@@ -17,6 +17,10 @@ from .profiles import Profiles
 from .shortcuts import Shortcuts
 
 
+# Refusals after which only the unverified App Profile removal can delete the data.
+UNVERIFIABLE = {"profile-ownership-unknown", "retained-identity", "retained-unknown", "profile-unknown"}
+
+
 def identity(library):
     path, key = library["path"], library["id"]
     if not isinstance(path, str) or not os.path.isabs(path) or not isinstance(key, str) or not key:
@@ -241,10 +245,10 @@ class Applications(QWidget):
                 if executing and (data["status"] == "error" or data["reason"] in
                                   ("outcome-unknown", "menu-cleanup-incomplete")):
                     raise ValueError
-                if (not executing and self.args[0] == "profile" and self.args[-1] == "canonical"
-                        and data["reason"] == "profile-ownership-unknown"):
-                    # No Runtime can confirm this data. Preview the unverified deletion instead.
-                    self.preview([*self.args, "--unverified"])
+                if (not executing and self.args[:2] == ["profile", "remove"] and "--unverified" not in self.args
+                        and self.profiles.pending[0] in ("canonical", "retained") and data["reason"] in UNVERIFIABLE):
+                    # No checked removal applies. Preview the unverified deletion instead (decision 193).
+                    self.preview(["profile", "remove", self.profiles.pending[1]["package"], "canonical", "--unverified"])
                     return
                 self.finish(self.refusal_text(data))
                 return

@@ -373,7 +373,8 @@ def profile_details(args, result):
         tool, _ = session_runtime("migrate", args.runtime)
         records = require_ok(runtime.call(tool, ["migrate", "backups", "--library", root], 90))["backups"]
         result["backups"] = [dict(id=item["id"], package=item["package"], path=item["path"],
-                                  time=item.get("time"), reason=item.get("reason"), size=backup_size(root, item))
+                                  time=item.get("time"), reason=item.get("reason"), size=backup_size(root, item),
+                                  damaged=item.get("damaged") is True)
                              for item in records if fmt.PACKAGE.fullmatch(item["package"])]
     except (transactions.Refusal, RuntimeFailure):
         result["backups"] = None
@@ -809,7 +810,13 @@ def remove_profile(args):
     raw = args.app
     package = Path(raw).name
     if raw == package or raw == str(chosen[0] / fmt.PROFILES / package):
-        return retention(args)
+        try:
+            return retention(args)
+        except RuntimeFailure as exc:
+            if exc.outcome.get("reason") in ("retained-identity", "retained-unknown"):
+                exc.outcome["message"] = (str(exc.outcome.get("message") or "") + " Preview "
+                                          f"'leptron profile remove {package} canonical --unverified' to delete it anyway.")
+            raise
     wanted = str(Path(raw).expanduser().absolute())
     with transactions.locked(chosen, None) as root:
         packages = [item.name for item in fmt.app_entries(root)]
