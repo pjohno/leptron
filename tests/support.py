@@ -130,3 +130,22 @@ def png_pixels(path):
         rows.append([tuple(line[i:i + 4]) for i in range(0, stride, 4)])
         previous = line
     return width, height, rows
+
+
+class Signer:
+    def __init__(self, folder, namespace="lepton-release"):
+        self.key = folder / "key"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", str(self.key)],
+                       check=True)
+        public = (folder / "key.pub").read_text().split()
+        self.keys = folder / "allowed_signers"
+        self.keys.write_text('lepton-release namespaces="{}" {} {}\n'.format(namespace, public[0], public[1]))
+
+    def sign(self, data, namespace="lepton-release"):
+        path = self.key.parent / "to-sign"
+        path.write_bytes(data)
+        subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(self.key), "-n", namespace, str(path)],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        signature = Path(str(path) + ".sig").read_bytes()
+        os.unlink(str(path) + ".sig")
+        return signature

@@ -17,7 +17,7 @@ import unittest
 from unittest import mock
 import urllib.request
 
-from support import HomeTestCase, ROOT
+from support import HomeTestCase, ROOT, Signer
 
 from leptron import cli, releases
 
@@ -51,25 +51,6 @@ class FakeTransport:
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
-
-
-class Signer:
-    def __init__(self, folder, namespace="lepton-release"):
-        self.key = folder / "key"
-        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "test", "-f", str(self.key)],
-                       check=True)
-        public = (folder / "key.pub").read_text().split()
-        self.keys = folder / "allowed_signers"
-        self.keys.write_text('lepton-release namespaces="{}" {} {}\n'.format(namespace, public[0], public[1]))
-
-    def sign(self, data, namespace="lepton-release"):
-        path = self.key.parent / "to-sign"
-        path.write_bytes(data)
-        subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", str(self.key), "-n", namespace, str(path)],
-                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        signature = Path(str(path) + ".sig").read_bytes()
-        os.unlink(str(path) + ".sig")
-        return signature
 
 
 def published(tag, archive=b"archive bytes", installer=b"#!/bin/sh\nexit 0\n", signature=None,

@@ -18,13 +18,15 @@ Rules:
   not accept it.
 - Nothing here changes which Runtime an app or new apps use.
 """
+import fcntl
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 
-from leptron import discovery, paths, releases, runtime, steam
+from leptron import discovery, paths, releases, runtime, steam, transactions
 
 CHECK_TIMEOUT = 1800
 INSTALL_TIMEOUT = 7200
@@ -133,8 +135,92 @@ def identity_problems(described, status):
     return problems
 
 
+def checked_install(source, choice, prepare, yes, expect, transport=None, keys=None):
+    """Only signed published releases, always installed alongside existing tools."""
+    if (not choice or not releases.parse_version(source)
+            or not ((prepare and not yes and expect is None) or
+                    (not prepare and yes and expect and re.fullmatch("[a-f0-9]{64}", expect)))):
+        raise refused("usage", "Choose a version and layout. Use --prepare, then --yes --expect DIGEST.")
+    try:
+        # Serialize cache use through installer exit, not across user confirmation.
+        folder = releases.private_dir(paths.downloads_dir() / "checked")
+        fd = os.open(folder, os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise Stop("busy", "busy", "Another Runtime installation is in progress.") from None
+            return install(source, choice, transport=transport, keys=keys, checked=folder, expect=expect)
+        finally:
+            os.close(fd)
+    except releases.ReleaseError as exc:
+        raise _release_failure(exc) from None
+    except (TypeError, ValueError, OSError, RuntimeError) as exc:
+        raise Stop("error", "runtime-install", str(exc)) from None
+
+
+def checked_plan(plan, status, verified):
+    tool = status.get("tool_id")
+    root = Path(status.get("root") or "")
+    layout = plan["layout"]
+    if (status.get("checked_only") is not True or status.get("replaces") is not None
+            or status.get("layout") != layout or not steam.TOOL_ID.fullmatch(tool or "")
+            or not same_version({"version": status.get("bundle_id")}, releases.parse_version(plan["source"]))
+            or not all(re.fullmatch("[a-f0-9]{64}", status.get(k) or "") for k in ("image_id", "base_id"))):
+        raise refused("runtime-identity", "The installer did not confirm the requested Runtime identity.")
+    current = steam.resolve()
+    if current.state == "refused" or current.as_dict()["root"] != plan["steam_root"]:
+        raise refused("steam-changed", "Steam's location is uncertain or changed. Review the installation again.")
+    tools = None
+    if current.root:
+        tools, problem = steam.tools_dir(current.root)
+        if problem:
+            raise refused("steam-unavailable", problem)
+    parent = tools if layout == "steam" else paths.lepton_tools_dir()
+    if (not root.is_absolute() or root.parent != parent or root.name.startswith(".")
+            or root.resolve() != root or os.path.lexists(root)):
+        raise refused("destination", "The Runtime needs a new folder at the selected destination.")
+    for folder in (parent, tools):
+        if folder and folder.exists():
+            info = folder.stat()
+            if not folder.is_dir() or info.st_uid != os.getuid() or info.st_mode & 0o022:
+                raise refused("destination", "The destination folder is not private to this user.")
+    registration = None
+    if tools:
+        external = tools / (tool + ".vdf")
+        if os.path.lexists(external) or any(
+                (steam.read_registration(path) or {}).get("tool_id") == tool
+                for path in (*tools.glob("*.vdf"), *tools.glob("*/" + steam.REGISTRATION))):
+            raise refused("registration-conflict", "A Steam registration already exists for this Runtime.")
+        registration = root / steam.REGISTRATION if layout == "steam" else external
+    if any(row["tool_id"] == tool or same_version(row, releases.parse_version(plan["source"]))
+           for row in discovery.discover()["runtimes"]):
+        raise refused("already-installed", "This Runtime version or tool ID is already present.")
+    plan.update(registration=str(registration) if registration else None, hashes=verified.sums,
+                **{key: status[key] for key in ("bundle_id", "image_id", "base_id")})
+    # Cache placement is not an installation choice. The GUI can use a new
+    # private discovery cache between calls without changing what was approved.
+    return transactions.plan_digest({key: value for key, value in plan.items() if key != "download"})
+
+
+def checked_result(plan, status, entry, check):
+    if (status.get("checked_only") is not False or status.get("replaces") is not None
+            or any(status.get(k) != plan[k] for k in
+                   ("root", "registration", "layout", "bundle_id", "tool_id", "image_id", "base_id"))
+            or not entry or entry["state"] != "ready" or entry["duplicate"]
+            or entry["place"] != plan["layout"] or (entry["describe"] or {}).get("root") != plan["root"]
+            or identity_problems(entry["describe"], status) or not check or check["status"] != "ok"):
+        return False
+    if plan["registration"]:
+        path = Path(plan["registration"])
+        reg = steam.read_registration(path)
+        return bool(reg and reg["tool_id"] == plan["tool_id"]
+                    and steam.registration_root(reg, path) == Path(plan["root"]))
+    return True
+
+
 def install(source, choice=None, reinstall=False, yes=False, accept_unsigned=False, dry_run=False,
-            confirm=None, output=None, transport=None, keys=None):
+            confirm=None, output=None, transport=None, keys=None, checked=None, expect=None):
     """Install SOURCE (a release version or a bundle file). Returns an ok
     outcome; raises Stop for anything else. CONFIRM(question) -> bool is
     called only when a person can answer; None means nobody can."""
@@ -174,9 +260,17 @@ def install(source, choice=None, reinstall=False, yes=False, accept_unsigned=Fal
         plan.update(release=release.as_dict(), download=str(paths.downloads_dir() / release.tag))
         if dry_run:
             return {"status": "ok", "source": "leptron", "dry_run": True, "plan": plan}
-        verified = _download(release, transport, keys)
+        if checked:
+            if not release.signed:
+                raise refused("unsigned", "Checked installation requires a signed Runtime release.")
+            plan["download"] = str(checked / release.tag)
+            verified = releases.download(release, checked / release.tag, transport, keys=keys)
+        else:
+            verified = _download(release, transport, keys)
     plan["trust"] = verified.trust
 
+    if checked and verified.trust != "signed":
+        raise refused("unsigned", "A verified signature is required.")
     if verified.trust == "unsigned" and not accept_unsigned:
         question = ("This bundle is checked for damage, but it is not signed, so Leptron cannot prove who made "
                     "it. Install it?")
@@ -205,16 +299,40 @@ def install(source, choice=None, reinstall=False, yes=False, accept_unsigned=Fal
                        "Reinstalling replaces the files of {}. Repeat with --yes to confirm.".format(target["path"]),
                        plan=plan)
 
+    if not checked:
+        return _apply(installer, plan, reinstall, False)
+
+    digest = checked_plan(plan, preflight, verified)
+    if expect is None:
+        return dict(status="ok", operation="install", state="planned", digest=digest, plan=plan)
+    if digest != expect:
+        raise refused("changed", "The installation plan changed. Preview it again.")
+    try:
+        result = _apply(installer, plan, False, True)
+    except (Stop, OSError, ValueError, TypeError, RuntimeError) as exc:
+        raise Stop("error", "outcome-unknown", "Check installed Runtimes before retrying. " + str(exc),
+                   plan=plan, digest=digest) from None
+    return dict(result, operation="install", state="installed", digest=digest)
+
+
+def _apply(installer, plan, reinstall, checked):
     status = installer.run(check=False, replace=reinstall)
     if status["status"] != "ok":
+        if checked:
+            raise Stop("error", "installer", status.get("message") or "The Runtime installer failed.")
         raise _installer_failure(status)
     root = status.get("root")
-    checked = runtime.verify(root, timeout=runtime.VERIFY_TIMEOUT) if root else None
+    if checked and (root != plan["root"] or Path(root).resolve() != Path(root)
+                    or discovery.trust_problem(Path(root))):
+        raise Stop("error", "destination", "Unexpected or untrusted installation destination.")
+    check = runtime.verify(root, timeout=runtime.VERIFY_TIMEOUT) if root else None
     after = discovery.discover()
     entry = next((e for e in after["runtimes"] if e["root"] == os.path.realpath(root or "")), None)
+    if checked and not checked_result(plan, status, entry, check):
+        raise Stop("error", "verification", "Could not verify the installed Runtime and its registration.")
     return {"status": "ok", "source": "leptron", "dry_run": False, "plan": plan, "installed": status,
-            "runtime": entry, "check": {"status": checked["status"], "reason": checked["reason"],
-                                        "message": checked["message"]} if checked else None}
+            "runtime": entry, "check": {"status": check["status"], "reason": check["reason"],
+                                        "message": check["message"]} if check else None}
 
 
 def _verify_file(archive, keys):

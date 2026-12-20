@@ -2,6 +2,7 @@
 # Copyright (c) 2026 The Leptron contributors
 """Library application settings and the versioned Runtime bridge."""
 
+import contextlib
 import hashlib
 import json
 import os
@@ -437,20 +438,61 @@ def remove_runtime(args):
     # per-installation preview can safely authorise one removal at a time.
     if len(args.runtimes) != 1:
         raise transactions.Refusal("remove-individually", "Preview and remove each Runtime individually.")
-    tool, desc = session_runtime("runtime-dependencies", args.runtimes[0])
-    command = ["--remove"]
-    if args.yes and not args.dry_run:
-        command.append("--yes")
-    if args.expect and not args.dry_run:
-        command.extend(["--expect", args.expect])
-    if "--yes" not in command:
-        return dependencies(tool, desc, command)
-    with settings.edit():
-        default = settings.new_apps_runtime()
-        if default and (default.get("path") == tool or default.get("tool_id") == desc["tool_id"]):
+    wanted = args.runtimes[0]
+    found = discovery.discover()
+    if discovery.looks_like_path(wanted):
+        row = next((item for item in found["runtimes"] if item["root"] == wanted), None)
+    else:
+        row, problem = discovery.choose(wanted, found)
+        if problem:
+            raise transactions.Refusal(problem["reason"], problem["message"])
+    if (not row or row["state"] != "ready" or row["duplicate"]
+            or row["place"] not in ("standalone", "steam") or row["root"] != row["path"]):
+        raise transactions.Refusal("runtime-removal-scope",
+                                   "Choose a unique, trusted standalone or Steam installation with a current interface.")
+    tool = row["root"]
+    apply = args.yes and not args.dry_run
+    with settings.edit() if apply else contextlib.nullcontext():
+        if discovery.trust_problem(Path(tool)):
+            raise transactions.Refusal("untrusted", "The Runtime folder is no longer trusted.")
+        desc = require_ok(runtime.describe(tool))
+        if not {"runtime-dependencies", "runtime-remove-registered"} <= set(desc["capabilities"]):
+            raise transactions.Refusal("runtime-capability",
+                                       "This Runtime cannot safely remove its Steam registration. Keep it installed.")
+        if any(not desc.get(k) or desc[k] != row["describe"].get(k)
+               for k in ("root", "tool_id", "version", "image_id", "base_id")) or desc["root"] != tool:
+            raise transactions.Refusal("changed", "The selected Runtime changed. Refresh the list.")
+        default = settings.load().get("new_apps_runtime")
+        if default is not None and (not isinstance(default, dict) or not default.get("tool_id")
+                                    or not isinstance(default.get("path"), str)):
+            raise transactions.Refusal("runtime-preferred", "Check the saved Runtime selection for new apps first.")
+        if default and (os.path.realpath(default["path"]) == tool or default["tool_id"] == desc["tool_id"]):
             raise transactions.Refusal("runtime-preferred", "Change the Runtime selected for new apps first.")
-        require_ok(runtime.verify(tool))
-        return dependencies(tool, desc, command)
+        command = ["--remove"]
+        if apply:
+            if not args.expect:
+                raise transactions.Refusal("confirmation-required", "Confirm the reviewed Runtime removal plan.")
+            require_ok(runtime.verify(tool))
+            command.extend(["--yes", "--expect", args.expect])
+        try:
+            result = dependencies(tool, desc, command)
+        except RuntimeFailure as exc:
+            if not apply or exc.outcome["status"] != "error":
+                raise
+            result = {}
+        if apply:
+            if (result.get("state") != "removed" or result.get("path") != tool
+                    or result.get("digest") != args.expect or os.path.lexists(tool)
+                    or row["registration"] and os.path.lexists(row["registration"])):
+                raise RuntimeFailure(runtime.outcome(tool, "error", "outcome-unknown",
+                                     "Removal could not be confirmed. Check the installation and registration before retrying."))
+        elif (result.get("state") != "planned" or not isinstance(result.get("plan"), dict)
+              or result["plan"].get("runtime") != tool or not isinstance(result["plan"].get("blockers"), list)
+              or result["plan"].get("tool_id") != desc["tool_id"] or result["plan"].get("version") != desc["version"]
+              or result["plan"].get("registration") != row["registration"]
+              or not isinstance(result.get("digest"), str) or not fmt.DIGEST.fullmatch(result["digest"])):
+            raise transactions.Refusal("invalid-plan", "The Runtime did not return a checked removal plan.")
+        return result
 
 
 def free_previous(args):

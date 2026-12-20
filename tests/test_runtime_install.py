@@ -18,7 +18,7 @@ import shutil
 import subprocess
 from unittest import mock
 
-from support import HomeTestCase, ROOT, inventory
+from support import HomeTestCase, ROOT, inventory, Signer
 import steam_cases
 
 from leptron import cli, releases
@@ -56,7 +56,7 @@ status = {"status": "ok", "tool_id": tool, "bundle_id": identity["bundle_id"], "
           "base_id": identity["base_id"], "checked_only": check, "reason": None, "message": None,
           "rolled_back": False, "registration": None, "replaces": None}
 def end(code):
-    if fail != "nostatus":
+    if fail != "nostatus" and (check or fail != "lost"):
         with open(opt("--status-file"), "w") as out:
             json.dump(status, out)
     sys.exit(code)
@@ -148,13 +148,16 @@ class Installs(HomeTestCase):
             sha(archive.read_bytes()), archive.name, sha(installer.read_bytes()), installer.name))
         return archive
 
-    def published(self, *identities):
+    def published(self, *identities, signer=None):
         """A fake GitHub listing the bundles of IDENTITIES as releases."""
         items, files = [], {}
         for identity in identities:
             tag = identity["bundle_id"]
             folder = self.work / "published" / tag
             archive = self.bundle(folder, identity)
+            if signer:
+                manifest = Path(str(archive) + ".sha256")
+                Path(str(manifest) + ".sig").write_bytes(signer.sign(manifest.read_bytes()))
             assets = []
             for path in sorted(folder.iterdir()):
                 url = "https://github.com/pjohno/lepton-x86_64/releases/download/{}/{}".format(tag, path.name)
@@ -358,6 +361,120 @@ class Installs(HomeTestCase):
         self.assertFalse(self.standalone.exists())
 
     # ------------------------------------------------------------ releases
+
+    def signed(self, version="v0.5.1", **kwargs):
+        if not shutil.which("ssh-keygen"):
+            self.skipTest("ssh-keygen is needed")
+        signer = Signer(self.work)
+        patcher = mock.patch.object(releases, "KEYS", signer.keys)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.published(self.identity(version, **kwargs), signer=signer)
+        return signer
+
+    def test_prepare_signed_install(self):
+        self.published(self.identity("v0.5.0"))
+        self.run_json("runtime", "install", "0.5.0", "--accept-unsigned")
+        self.run_json("runtime", "use", "0.5.0", "--new-apps")
+        config = self.home / ".config/leptron/config.json"
+        saved = config.read_bytes()
+        self.signed()
+        args = ("runtime", "install", "0.5.1", "--standalone")
+        preview = self.run_json(*args, "--prepare")
+        self.assertEqual(preview["state"], "planned")
+        self.assertEqual(preview["plan"]["trust"], "signed")
+        self.assertFalse(Path(preview["plan"]["root"]).exists())
+        self.assertIn("--check", self.calls()[-1])
+        self.run_json(*args, "--expect", preview["digest"], check=3)
+        installed = self.run_json(*args, "--yes", "--expect", preview["digest"])
+        self.assertEqual(installed["state"], "installed")
+        self.assertEqual(installed["plan"], preview["plan"])
+        self.assertEqual(config.read_bytes(), saved)
+        self.assertEqual(len(self.run_json("runtime", "list")["runtimes"]), 2)
+
+    def test_prepare_steam_install(self):
+        self.make_steam()
+        self.signed()
+        args = ("runtime", "install", "0.5.1")
+        preview = self.run_json(*args, "--steam", "--prepare")
+        self.run_json(*args, "--standalone", "--yes", "--expect", preview["digest"], check=3)
+        result = self.run_json(*args, "--steam", "--yes", "--expect", preview["digest"])
+        self.assertEqual(result["installed"]["registration"], preview["plan"]["registration"])
+        self.assertTrue(Path(result["plan"]["registration"]).is_file())
+
+    def test_checked_install_requires_signature_and_explicit_layout(self):
+        self.published(self.identity("v0.5.1"))
+        args = ("runtime", "install", "0.5.1", "--prepare")
+        for opts in ((), ("--standalone",), ("--standalone", "--accept-unsigned"),
+                     ("--standalone", "--reinstall"), ("--standalone", "--yes")):
+            self.run_json(*args, *opts, check=3)
+        self.assertEqual(self.calls(), [])
+
+    def test_install_changed_release_and_destination(self):
+        signer = self.signed()
+        args = ("runtime", "install", "0.5.1", "--standalone")
+        preview = self.run_json(*args, "--prepare")
+        apply = (*args, "--yes", "--expect", preview["digest"])
+        self.published(self.identity("v0.5.1", image="c" * 64), signer=signer)
+        self.assertEqual(self.run_json(*apply, check=3)["reason"], "changed")
+        self.published(self.identity("v0.5.1"), signer=signer)
+        steam = self.make_steam()
+        self.assertEqual(self.run_json(*apply, check=3)["reason"], "changed")
+        other = steam / "compatibilitytools.d" / (preview["plan"]["tool_id"] + ".vdf")
+        other.write_text("foreign registration")
+        self.assertEqual(self.run_json(*apply, check=3)["reason"], "registration-conflict")
+        self.assertEqual(other.read_text(), "foreign registration")
+        self.assertTrue(all("--check" in call for call in self.calls()))
+
+    def test_reject_changed_signed_archive_before_preflight(self):
+        self.signed()
+        files = self.transport.files
+        url = next(url for url in files if url.endswith(".tar.gz"))
+        files[url] = b"!" + files[url][1:]
+        result = self.run_json("runtime", "install", "0.5.1", "--prepare", "--standalone", check=3)
+        self.assertEqual(result["reason"], "checksum")
+        self.assertEqual(self.calls(), [])
+
+    def test_install_uncertain_result(self):
+        self.signed()
+        args = ("runtime", "install", "0.5.1", "--standalone")
+        preview = self.run_json(*args, "--prepare")
+        result = self.run_json(*args, "--yes", "--expect", preview["digest"],
+                               env={"FAKE_FAIL": "lost"}, check=1)
+        self.assertEqual(result["reason"], "outcome-unknown")
+        self.assertTrue(Path(preview["plan"]["root"]).exists())
+
+    def test_remove_unknown_and_old_interface(self):
+        self.published(self.identity("v0.5.0"))
+        row = self.run_json("runtime", "install", "0.5.0", "--accept-unsigned")["runtime"]
+        root = Path(row["root"])
+        self.assertEqual(self.run_json("runtime", "remove", root, "--dry-run", check=3)["reason"],
+                         "runtime-capability")
+        self.assertEqual(self.run_json("runtime", "remove", self.home, "--dry-run", check=3)["reason"],
+                         "runtime-removal-scope")
+        self.assertTrue(root.exists())
+        self.assertEqual(self.run_json("runtime", "remove", root, "--yes", check=3)["reason"],
+                         "confirmation-required")
+
+    def test_removal_respects_default_and_requires_verified_result(self):
+        identity = self.identity()
+        identity["describe"]["capabilities"].extend(["runtime-dependencies", "runtime-remove-registered"])
+        self.published(identity)
+        row = self.run_json("runtime", "install", "0.5.0", "--accept-unsigned")["runtime"]
+        root = Path(row["root"])
+        args = ("runtime", "remove", root)
+        self.run_json("runtime", "use", "0.5.0", "--new-apps")
+        self.assertEqual(self.run_json(*args, "--dry-run", check=3)["reason"], "runtime-preferred")
+        self.run_json("runtime", "use", "--default", "--new-apps")
+        behaviour = root / "behaviour.json"
+        data = json.loads(behaviour.read_text())
+        data["runtime-dependencies"] = {"json": {"status": "ok", "state": "removed",
+                                                "path": str(root), "digest": "a" * 64}}
+        behaviour.write_text(json.dumps(data))
+        self.assertEqual(self.run_json(*args, "--dry-run", check=3)["reason"], "invalid-plan")
+        self.assertEqual(self.run_json(*args, "--yes", "--expect", "a" * 64, check=1)["reason"],
+                         "outcome-unknown")
+        self.assertTrue(root.exists())
 
     def test_install_a_release_by_version(self):
         self.published(self.identity("v0.5.0"), self.identity("v0.5.1"))

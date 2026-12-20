@@ -15,6 +15,8 @@ leptron runtime check R [--timeout SECONDS] [--json]
 leptron runtime available [--prereleases] [--json]
 leptron runtime install VERSION|FILE [--steam | --standalone] [--reinstall] [--yes]
                         [--accept-unsigned] [--dry-run] [--json]
+leptron runtime install VERSION (--steam | --standalone) (--prepare | --yes --expect DIGEST) --json
+leptron runtime remove R (--dry-run | --yes --expect DIGEST) --json
 leptron runtime update [R] [--steam | --standalone] [--yes] [--accept-unsigned] [--dry-run] [--json]
 leptron runtime use [R --new-apps | --default --new-apps] [--json]
 leptron version [--json]          # also: leptron --version
@@ -77,6 +79,57 @@ candidates; one that fits none is refused (`unknown-runtime`).
   as such.
 - `status` also shows the Lepton Runtime for new apps, or that Leptron asks each time.
 - `--json` may come before or after the command.
+
+## Checked Runtime operations
+
+For a graphical caller, read `runtime list --all --json` first. Look for
+`install-signed` or `remove-registered` in `runtime_operations`. If absent,
+keep the corresponding operation unavailable. Keep using the trusted
+native command and argument arrays. Never fall back to a plain install
+or an unchecked removal after a failed request.
+
+**Install a specific published version.** Use `runtime available --json`
+for discovery. Its signed flag indicates that a signature is advertised.
+Filter prereleases unless requested, including when no stable release
+exists. Pass the chosen release tag and one explicit layout throughout.
+
+```sh
+leptron runtime install "$version" --standalone --prepare --json
+# After reviewing the returned plan and confirming it
+leptron runtime install "$version" --standalone --yes --expect "$digest" --json
+```
+
+Use --steam for the normal native Steam location. --prepare downloads
+and verifies the signed files, runs installer preflight and returns
+`state=planned`, `operation=install`, plan and digest without installing.
+The plan includes root, layout, registration (possibly null), tool ID,
+bundle, image and Base IDs and authenticated file hashes. Show the exact
+destination and registration before confirmation. A newer version uses
+the same flow. No replacement, profile migration or changes to selections.
+
+The second call checks the release and preflight again. Keep the native
+download cache under the user's home available to both calls. The current
+GUI's temporary inventory cache is unsuitable for downloads. Checked
+releases use `$XDG_CACHE_HOME/leptron/downloads/checked` with the usual
+~/.cache fallback. Confirm success only for `state=installed` with the
+reviewed digest. Legacy --dry-run stays advisory and downloads nothing.
+
+**Remove one installation.** Use the exact canonical root from inventory.
+
+```sh
+leptron runtime remove "$root" --dry-run --json
+# Only after reviewing a plan without blockers and confirming it
+leptron runtime remove "$root" --yes --expect "$digest" --json
+```
+
+The Runtime must advertise runtime-remove-registered and runtime-dependencies.
+Older tools remain visible. Close Steam before removal on hosts with native
+Steam. Preview can refuse or return `state=planned` with nonempty
+`plan.blockers`. In either case keep the installation. Successful removal
+returns `state=removed`, path and digest. JSON execution requires --expect.
+Do not infer success from a process exit alone. On outcome-unknown or lost
+output during apply, inspect local inventory and registration before further
+changes. Never automatically retry.
 
 ## Everyday use
 
@@ -449,7 +502,7 @@ Base or an idle profile. No operation stops a running app on your behalf.
   Library Base. Inaccessible contents and shared files can affect totals.
 - `runtime list --for APP` checks discovered Runtimes against the canonical
   profile. `runtime info R` includes available dependency evidence.
-  `runtime remove R` previews removing one standalone installation.
+  `runtime remove R` previews removing one eligible standalone or Steam installation.
   Incomplete evidence, bundled defaults, Steam registrations and
   dependencies can block removal.
 

@@ -128,6 +128,8 @@ CHECK_REFUSED_TITLES = {
 def failure(command, result):
     """Add title, data and actions to a refusal or error outcome."""
     title = TITLES.get(command, "Leptron could not complete the " + command + " operation")
+    if result.get("reason") == "outcome-unknown":
+        title = "The Runtime operation could not be confirmed"
     if command == "check" and result.get("source") == "runtime":
         title = CHECK_REFUSED_TITLES.get(result.get("reason"), title)
     data = {"runtime": result.get("tool")}
@@ -299,6 +301,8 @@ def find(wanted):
 
 def cmd_runtime(args):
     if args.runtime_command == "remove":
+        if args.json and args.yes and not args.dry_run and not args.expect:
+            return finish(args, refusal("", "confirmation-required", "Preview removal and pass --expect DIGEST."), None)
         return cmd_application(args)
     if args.runtime_command == "list":
         return cmd_runtime_list(args)
@@ -426,7 +430,7 @@ def cmd_runtime_list(args):
             row["app_profile"] = {"status": checked["status"], "reason": checked["reason"],
                                   "message": checked["message"]}
         found["application"] = {"package": package, "preferred_runtime": application.preference(config)}
-    result = dict(found, status="ok")
+    result = dict(found, status="ok", runtime_operations=["install-signed", "remove-registered"])
     emit(result, args.json, None if args.app else list_text(found, args.all))
     return EXIT_OK
 
@@ -512,6 +516,8 @@ def plan_text(plan):
 
 
 def installed_text(result, beside=None):
+    if result.get("state") == "planned":
+        return plan_text(result["plan"]) + "\nVerified. Confirm with --yes --expect " + result["digest"]
     if result.get("dry_run"):
         return plan_text(result["plan"]) + "\nNothing was downloaded or changed (--dry-run)."
     status = result["installed"]
@@ -546,6 +552,11 @@ def install_finish(args, run, beside=None):
 
 
 def cmd_runtime_install(args):
+    if args.prepare or args.expect is not None:
+        if args.dry_run or args.reinstall or args.accept_unsigned:
+            return finish(args, refusal("", "usage", "Checked installation requires a new signed release."), None)
+        return install_finish(args, lambda: runtime_install.checked_install(
+            args.source, args.place, args.prepare, args.yes, args.expect))
     return install_finish(args, lambda: runtime_install.install(
         args.source, choice=args.place, reinstall=args.reinstall, yes=args.yes,
         accept_unsigned=args.accept_unsigned, dry_run=args.dry_run, confirm=confirmer(args)))
@@ -1405,6 +1416,8 @@ def build_parser():
         "(VERSION) or a bundle file (NAME.tar.gz with its .install.sh and .sha256 beside it). The bundle is "
         "verified, then installed by its own installer.")
     installing.add_argument("source", metavar="VERSION|FILE")
+    installing.add_argument("--prepare", action="store_true", help="download and verify a signed version for confirmation")
+    installing.add_argument("--expect", metavar="DIGEST", help="install only the signed release and layout reviewed")
     updating = rt_commands.add_parser(
         "update", help="install the newest release beside an installed Lepton Runtime",
         description="Install the newest published release newer than R (default: the newest installed Lepton "
@@ -1439,7 +1452,7 @@ def build_parser():
     add_json(using)
     using.set_defaults(handler=cmd_runtime)
     parsers[("runtime", "use")] = using
-    removing = rt_commands.add_parser("remove", help="preview or remove a checked standalone Runtime")
+    removing = rt_commands.add_parser("remove", help="preview or remove a checked Runtime")
     removing.add_argument("runtimes", metavar="R", nargs="+")
     add_transaction_options(removing, "runtime-remove")
     removing.set_defaults(handler=cmd_runtime)
