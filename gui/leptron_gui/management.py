@@ -109,10 +109,11 @@ class Management(QWidget):
 
     def controls(self):
         ready = not self.phase and not self.locked and not any(q.busy for q in self.host.queries)
-        ready = ready and not self.host.runtimes.phase
+        ready = ready and not self.host.runtimes.phase and not self.host.apps.phase
         self.host.refresh.setEnabled(ready)
+        ready = ready and not self.host.runtimes.uncertain and not self.host.apps.uncertain
+        self.host.apps.controls(ready)
         self.host.runtimes.controls(ready)
-        ready = ready and not self.host.runtimes.uncertain
         self.progress.setVisible(bool(self.phase and self.phase != "confirm"))
         self.recheck.setVisible(self.uncertain)
         self.recheck.setEnabled(not self.phase)
@@ -138,7 +139,9 @@ class Management(QWidget):
         box.exec()
 
     def start(self, operation, digest=None):
-        if self.host.runtimes.phase or (self.host.runtimes.uncertain and operation != "status"):
+        if self.host.runtimes.phase or self.host.apps.phase:
+            return
+        if (self.host.runtimes.uncertain or self.host.apps.uncertain) and operation != "status":
             return
         if self.locked and not (self.uncertain and operation == "status"):
             return
@@ -293,7 +296,7 @@ class Management(QWidget):
         self.report(msg, detail)
 
     def relaunch(self):
-        for job in [*self.host.queries, self.host.runtimes.job, self.job]:
+        for job in self.host.jobs:
             job.cache.remove()
         try:
             os.execv(sys.executable, [sys.executable, *(sys.orig_argv[1:] if PACKAGED else sys.argv)])

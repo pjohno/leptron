@@ -6,7 +6,7 @@ import re
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTemporaryDir, QTimer, Signal
 
-COMMANDS = {"version": ["version", "--json"],
+COMMANDS = {"apps": ["list", "--json"], "version": ["version", "--json"],
             "runtimes": ["runtime", "list", "--all", "--json"]}
 LIMIT = 4 * 1024 * 1024
 
@@ -61,18 +61,20 @@ def decode(query, output, code, digest=None):
         raise ValueError(f"Invalid JSON from Leptron (exit {code}).") from None
     if not isinstance(reply, dict):
         raise ValueError("Expected a JSON object from Leptron.")
-    if query.startswith("runtime-"):
+    if query.startswith(("runtime-", "app-")):
         status = reply.get("status")
         if status == "ok" and code == 0:
             return reply
         if (isinstance(status, str) and {"busy": 3, "refused": 3, "confirmation-required": 3, "error": 1}.get(status) == code
                 and all(isinstance(reply.get(k), str) and reply[k] for k in ("reason", "message"))):
             return reply
-        raise ValueError(f"Unconfirmed runtime response (exit {code}).")
+        raise ValueError(f"Unconfirmed operation response (exit {code}).")
     if query not in COMMANDS:
         return management(reply, code, query, digest)
     if code or reply.get("status") != "ok":
         reason = reply.get("message") or reply.get("reason") or "Unexpected CLI status"
+        if query == "apps" and reply.get("status") == "refused" and code == 3:
+            raise ValueError(str(reason))
         raise ValueError(f"{reason} (exit {code})")
     if query == "version":
         version = reply.get("version")
@@ -80,6 +82,8 @@ def decode(query, output, code, digest=None):
             raise ValueError("Incompatible Leptron version response.")
         return version
 
+    if query == "apps":
+        return reply
     rows, notes, steam = (reply.get(key) for key in ("runtimes", "notes", "steam"))
     if not isinstance(rows, list) or not isinstance(notes, list) or not isinstance(steam, dict):
         raise ValueError("Incomplete runtime inventory.")
@@ -111,10 +115,13 @@ class Query(QObject):
         self.busy = False
         self.digest = None
 
-    def start(self, operation=None, prereleases=False, digest=None, runtime_args=None):
+    def start(self, operation=None, prereleases=False, digest=None, runtime_args=None, app_args=None):
         if self.busy:
             return
-        if runtime_args:
+        if app_args:
+            self.query = "app-" + app_args[0]
+            args = [*app_args, "--json"]
+        elif runtime_args:
             self.query = "runtime-" + runtime_args[0]
             args = ["runtime", *runtime_args, "--json"]
         elif operation:
@@ -140,7 +147,7 @@ class Query(QObject):
         self.output = bytearray()
         self.error = ""
         self.busy = True
-        if not digest and self.query not in ("runtime-install", "runtime-remove"):
+        if not digest and not app_args and self.query not in ("runtime-install", "runtime-remove"):
             self.timer.start()
         self.process.start(self.cli, args)
 

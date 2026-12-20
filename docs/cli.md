@@ -256,6 +256,9 @@ changes. Never automatically retry.
 
 - `install FILE [--name NAME] [--obb FILE]` adds an APK, APKM or XAPK
   to the selected Library. Lepton installs it into Android at first launch.
+  The installation preview and stored result include `library.path` and
+  `library.id` in JSON. Compare both with the displayed catalogue and pass
+  the reviewed `plan` to `--expect` when confirming the same file.
   `update FILE` prepares a candidate and keeps the active Library APK.
 - Installation and updates report verified, unverified or failed host signatures.
   A signature is unverified when `apksigner` is not installed. In a terminal

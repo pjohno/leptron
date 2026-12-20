@@ -89,7 +89,8 @@ python3 -I tests/gui/qualify.py --manual-image "$bundle" "$image"
 ```
 
 This creates a disposable CLI installation and loopback release service.
-Check 1.0.0, an empty inventory, working Refresh, palette, icon, text and
+Check that Applications opens first. Open Leptron after each restart.
+Check 1.0.0, an empty Runtime inventory, working Refresh, palette, icon, text and
 fit. Check for updates, cancel a preview, then confirm a fresh 1.1.0 plan.
 Try closing during execution and switch tabs. Check that installation
 continues and management stays locked. Restart, check 1.1.0, preview and

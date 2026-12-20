@@ -77,6 +77,7 @@ class Driver:
             raise AssertionError("Cannot click " + text)
 
     def ready(self, version):
+        self.click("Leptron")
         wait(lambda: self.find(f"CLI {version} · Managed"), version)
         self.button("Refresh")
 

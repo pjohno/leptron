@@ -668,10 +668,12 @@ class Purge(Installer):
         base, changed = fixtures / "base.apk", fixtures / "literal.apk"
         before = inventory(root)
         plan = call("install", base, "--name", package, "--dry-run")
+        self.assertEqual(plan["library"], {"id": call("list")["library"]["id"], "path": str(root)})
         self.assertEqual(plan["signature_verification"], "unverified")
         self.assertEqual(inventory(root), before)
         self.assertEqual(call("install", base, "--yes", check=3)["reason"], "unverified-signature")
         result = call("install", base, "--accept-unverified", "--name", package, "--expect", plan["plan"])
+        self.assertEqual(result["library"], plan["library"])
         self.assertEqual(result["state"], "stored")
         app = root / package
         apk_path = app / (package + ".apk")

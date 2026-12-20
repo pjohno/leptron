@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from .applications import Applications
 from .client import Query
 from .management import Management
 from .runtimes import Runtimes
@@ -28,10 +29,8 @@ class Window(QMainWindow):
         self.setCentralWidget(body)
         layout = QHBoxLayout(body)
         self.nav = QListWidget()
-        self.nav.addItems(["Leptron", "Runtimes", "Applications", "Profiles"])
+        self.nav.addItems(["Applications", "Runtimes", "Leptron"])
         self.nav.setSpacing(5)
-        for index in (2, 3):
-            self.nav.item(index).setFlags(Qt.ItemFlag.NoItemFlags)
         self.nav.setFixedWidth(self.nav.sizeHintForColumn(0) + 56)
         layout.addWidget(self.nav)
         right = QVBoxLayout()
@@ -41,11 +40,13 @@ class Window(QMainWindow):
         self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
 
         self.management = Management(self, cli, icon)
-        self.pages.addWidget(self.management)
+        self.apps = Applications(self, cli)
+        self.pages.addWidget(self.apps)
         self.version = self.management.version
 
         self.runtimes = Runtimes(self, cli)
         self.pages.addWidget(self.runtimes)
+        self.pages.addWidget(self.management)
         self.status = self.runtimes.status
         self.nav.setCurrentRow(0)
 
@@ -53,19 +54,22 @@ class Window(QMainWindow):
         self.refresh.setShortcut(QKeySequence(QKeySequence.StandardKey.Refresh))
         self.refresh.clicked.connect(self.reload)
         right.addWidget(self.refresh, alignment=Qt.AlignmentFlag.AlignRight)
-        self.queries = [Query(cli, "version", self), Query(cli, "runtimes", self)]
+        self.queries = [Query(cli, "version", self), Query(cli, "runtimes", self), Query(cli, "apps", self)]
+        self.jobs = [*self.queries, self.apps.job, self.management.job, self.runtimes.job]
         self.queries[0].completed.connect(self.show_version)
         self.queries[1].completed.connect(self.show_inventory)
+        self.queries[2].completed.connect(self.show_apps)
         self.closing = False
         self.reload()
 
     def reload(self):
-        if self.management.locked or self.management.phase or self.runtimes.phase:
+        if self.management.locked or self.management.phase or self.runtimes.phase or self.apps.phase:
             return
         self.refresh.setEnabled(False)
         self.version.setText("Loading CLI version…")
         self.status.show()
         self.status.setText("Looking for installed runtimes…")
+        self.apps.clear()
         self.runtimes.clear()
         for query in self.queries:
             query.start()
@@ -83,6 +87,10 @@ class Window(QMainWindow):
             self.version.setText(error or f"CLI version {version}")
         self.settled()
 
+    def show_apps(self, data, error):
+        self.apps.inventory(data, error)
+        self.settled()
+
     def show_inventory(self, data, error):
         self.runtimes.inventory(data, error)
         self.settled()
@@ -92,11 +100,15 @@ class Window(QMainWindow):
             event.ignore()
             self.nav.setCurrentRow(1)
             return
-        if self.management.phase in ("execute", "confirm"):
+        if self.apps.phase:
             event.ignore()
             self.nav.setCurrentRow(0)
             return
-        busy = [q for q in [*self.queries, self.management.job, self.runtimes.job] if q.busy]
+        if self.management.phase in ("execute", "confirm"):
+            event.ignore()
+            self.nav.setCurrentRow(2)
+            return
+        busy = [q for q in self.jobs if q.busy]
         if busy:
             event.ignore()
             self.closing = True

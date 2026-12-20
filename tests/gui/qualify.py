@@ -27,6 +27,8 @@ def drive(work):
     window = Window(str(Path.home() / ".local/bin/leptron"))
     window.show()
     page = window.management
+    assert window.pages.currentWidget() == window.apps
+    window.nav.setCurrentRow(2)
     screen = window.screen()
     step = len(list(work.glob("stage-*.json")))
     assert step in (0, 1, 2)
@@ -61,7 +63,7 @@ def drive(work):
                 assert window.isVisible()
                 window.nav.setCurrentRow(1)
                 assert window.pages.currentIndex() == 1
-                window.nav.setCurrentRow(0)
+                window.nav.setCurrentRow(2)
                 action = "running"
             return
         if page.phase:

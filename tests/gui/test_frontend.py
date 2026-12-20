@@ -93,9 +93,8 @@ else:
         self.assertFalse(w.refresh.isEnabled())
         self.assertIn("Loading", w.version.text())
         self.assertEqual(w.windowTitle(), "Leptron")
-        self.assertEqual(w.nav.count(), 4)
-        for i in (2, 3):
-            self.assertFalse(w.nav.item(i).flags().value)
+        self.assertEqual([w.nav.item(i).text() for i in range(w.nav.count())], ["Applications", "Runtimes", "Leptron"])
+        self.assertEqual(w.pages.currentWidget(), w.apps)
         w.nav.setCurrentRow(1)
         self.assertEqual(w.pages.currentIndex(), 1)
         wait_until(w.refresh.isEnabled)
@@ -185,6 +184,88 @@ else:
         self.assertFalse(page.job.busy)
         self.assertIn("Outcome unknown", page.message.text())
 
+    def catalogue(self):
+        w = self.window(ROOT / "bin/leptron")
+        wait_until(w.refresh.isEnabled)
+        page = w.apps
+        self.assertFalse(page.add.isEnabled())
+        self.assertIn("Library", page.library.text())
+        page.clear()
+        row = dict(name="Example", package="org.example.game", state="ready",
+                   stored=dict(revision="one", version_name="1.0"))
+        page.inventory(dict(library=dict(id="lib", path="/library", state="ready"), apps=[row]), "")
+        w.settled()
+        return page
+
+    def test_application_details_and_changed_library(self):
+        page = self.catalogue()
+        self.assertTrue(page.remove.isEnabled())
+        self.assertIn("org.example.game", page.description.text())
+        self.assertIn("1.0", page.description.text())
+        page.phase = "preview"
+        page.args = ["install", "/game.apk"]
+        page.received(dict(status="ok", state="would-install", package="org.example.game",
+                           plan="a" * 64, signature_verification="verified", version_code=1,
+                           library=dict(id="different", path="/library")), "")
+        self.assertIn("changed", page.message.text())
+        self.assertFalse(page.job.busy)
+        page.clear()
+        page.inventory(dict(library=dict(id="lib", path="/library", state="ready"),
+                            apps=[dict(package="org.example.game", state="damaged", message="Bad APK")]), "")
+        page.host.settled()
+        self.assertFalse(page.remove.isEnabled())
+        self.assertIn("Bad APK", page.description.text())
+
+    def test_import_signature_consent_and_execution_lock(self):
+        from unittest.mock import patch
+        page = self.catalogue()
+        path = "/tmp/my game.apk"
+        with patch.object(page.job, "start") as start:
+            page.preview(["install", path])
+            start.assert_called_once_with(app_args=["install", path, "--dry-run"])
+            reply = dict(status="ok", package="org.example.game", state="would-install", plan="a"*64,
+                         signature_verification="unverified", version_code=1,
+                         library=dict(id="lib", path="/library"))
+            QTimer.singleShot(0, lambda: self.app.activeModalWidget().defaultButton().click())
+            page.received(reply, "")
+            self.assertEqual(start.call_count, 1)
+            self.assertIn("Cancelled", page.message.text())
+            page.preview(["install", path])
+
+            def consent():
+                box = self.app.activeModalWidget()
+                next((b for b in box.buttons() if b.text() == "Import unverified"), box.defaultButton()).click()
+
+            QTimer.singleShot(0, consent)
+            page.received(reply, "")
+            start.assert_called_with(app_args=["install", path, "--accept-unverified", "--yes", "--expect",
+                                               reply["plan"]], digest=reply["plan"])
+            self.assertFalse(page.host.close())
+            self.assertFalse(page.host.refresh.isEnabled())
+            self.assertFalse(page.host.runtimes.install.isEnabled())
+            page.host.management.start("check")
+            self.assertFalse(page.host.management.job.busy)
+            page.received(None, "Lost response")
+            self.assertTrue(page.uncertain)
+            self.assertFalse(page.add.isEnabled())
+            self.assertTrue(page.host.refresh.isEnabled())
+            self.assertEqual(start.call_count, 3)
+
+    def test_uninstall_only_reviews_current_keep_data_plan(self):
+        from unittest.mock import patch
+        page = self.catalogue()
+        package = page.row["package"]
+        plan = dict(library="/library", id="lib", package=package, revision=dict(revision="one"))
+        with patch.object(page.job, "start") as start:
+            for action, revision in (("uninstall-delete", "one"), ("uninstall", "two")):
+                page.remove.click()
+                start.assert_called_with(app_args=["uninstall", package, "--keep-data", "--dry-run"])
+                plan.update(action=action, revision=dict(revision=revision))
+                page.received(dict(status="ok", package=package, state="planned", plan=plan,
+                                   other_data=[], summary=[], digest="a"*64), "")
+                self.assertIn("changed", page.message.text())
+            self.assertEqual(start.call_count, 2)
+
     def test_missing_cli(self):
         w = self.window()
         wait_until(w.refresh.isEnabled)
@@ -261,6 +342,7 @@ emit(operation=op, digest='a'*64, active_version=target, previous_version='2.0',
 """)
         window = self.window()
         wait_until(window.refresh.isEnabled)
+        window.nav.setCurrentRow(2)
         page = window.management
         page.confirm = lambda *args: True
         return page

@@ -301,6 +301,8 @@ def import_package(args, update):
                   "state": "unchanged" if unchanged else "would-stage" if update else "would-install",
                   "replaces_candidate": candidate_config["revision"] if candidate_config and not unchanged else None,
                   "same_version_replacement": same_version}
+        if not update:
+            result["library"] = {"path": str(chosen[0]), "id": chosen[1]}
         if unchanged:
             return result
         if not args.dry_run and signatures == "unverified" and not args.accept_unverified:

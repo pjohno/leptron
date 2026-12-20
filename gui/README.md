@@ -16,7 +16,27 @@ source checkout and has no separate release version.
 
 Startup and Refresh read only local information. Runtimes shows discovery
 notes, versions and installed locations. Hover over a version for its path.
-Applications and Profiles remain disabled.
+
+## Manage applications
+
+Applications opens first. The CLI supplies the selected Android Library,
+application names, package IDs, stored versions and preferred runtimes.
+If no Library is selected, use `leptron library use PATH` for an existing
+Library or `leptron library create` for a new one, then Refresh.
+
+Choose Import application and select one APK, APKM or XAPK. Review the
+package ID, version code, signature status and Library before confirming.
+Only choose Import unverified for files you trust. A failed signature
+check blocks import. Android installs the stored app on first launch.
+
+Import requires the built CLI with its native APK reader and the Library
+identity in the installation preview. A bare source CLI lacks that reader.
+Uninstall requires a compatible Runtime. It removes the application from
+the Library and keeps its data. Review any menu and Steam effects before
+confirming. There is no profile deletion option here.
+
+If the outcome is uncertain, wait for activity to finish and Refresh to
+inspect the Library. Reopen Leptron before attempting another change.
 
 ## Manage runtimes
 
@@ -70,7 +90,8 @@ python3 -I tests/gui/qualify.py --manual /path/to/bundle
 
 The harness creates a temporary home, bootstraps a test installation and
 serves signed fixtures over loopback HTTPS. It runs the normal source launcher.
-Leave the terminal open through restarts. Check for updates, preview 1.1.0,
+Leave the terminal open through restarts. Open Leptron after each start.
+Check for updates, preview 1.1.0,
 cancel once, then confirm a fresh preview. Restart and verify CLI 1.1.0.
 Roll back, restart and verify CLI 1.0.0. Include prereleases and check again
 to see 1.2.0-rc.1. Close the window to discard the temporary installation.
