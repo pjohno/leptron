@@ -46,3 +46,67 @@ class Application(HomeTestCase):
         self.assertEqual(apk_bytes, apk.stat().st_blocks * 512)
         self.assertEqual(obb_bytes, (directory / "obb").stat().st_blocks * 512)
         self.assertGreater(self.leptron_json("storage", "free", "--json")["filesystem"]["free"], 0)
+
+    def test_profile_details_are_scoped_and_distinguish_missing_evidence(self):
+        root = self.work / "Library"
+        marker = self.leptron_json("library", "create", root, "--json")["library"]
+        _, config = catalogue_entry(root)
+        profile = root / "compatdata" / config["package"]
+        profile.mkdir(parents=True)
+        (profile / "save").write_bytes(b"sample save")
+        kept = root / "compatdata/org.example.kept"
+        kept.mkdir()
+        (kept / ".lepton-retained.json").write_text("{}")
+        unsafe = root / "compatdata/org.example.link"
+        unsafe.symlink_to(profile)
+        result = self.leptron_json("profile", "list", "--details", "--json")
+        self.assertEqual(result["library"], {"path": str(root), "id": marker["id"]})
+        rows = {r["package"]: r for r in result["profiles"]}
+        self.assertEqual(rows[kept.name]["kind"], "retained")
+        self.assertIsNone(rows[unsafe.name]["size"])
+        self.assertGreater(rows[config["package"]]["size"], 0)
+        self.assertEqual(rows[profile.name]["identity"], [profile.stat().st_dev, profile.stat().st_ino])
+        self.assertIsNone(result["backups"])
+
+    def test_checked_run_needs_explicit_runtime_and_matching_selection(self):
+        from leptron import application
+        root = self.work / "Library"
+        self.leptron("library", "create", root, check=0)
+        _, config = catalogue_entry(root)
+        result = self.leptron_json("run", config["package"], "--expect", "0" * 64, "--json", check=3)
+        self.assertEqual(result["reason"], "runtime-choice-required")
+        chosen = (root, "fixture", (1, 2))
+        desc = dict(tool_id="one", version="1", image_id="image")
+        token = application.launch_token(chosen, config, None, "runtime", desc)
+        for revised, candidate, runtime in (
+                (dict(config, revision="other"), None, desc),
+                (config, dict(config=config, rejected=None), desc),
+                (config, None, dict(desc, image_id="changed"))):
+            self.assertNotEqual(token, application.launch_token(chosen, revised, candidate, "runtime", runtime))
+
+    def test_checked_stop_requires_unique_current_manageable_library_session(self):
+        from argparse import Namespace
+        from unittest.mock import patch
+        from leptron import application, transactions
+        root = self.work / "Library"
+        chosen = root, "one", (1, 2)
+        package = "org.example.game"
+        row = dict(id="a"*64, state="running", manageable=True, data=str(root/"compatdata"/package))
+        active = application.library_sessions(chosen, [row])
+        token = active[0]["stop_token"]
+        self.assertTrue(token)
+        self.assertFalse(application.library_sessions(chosen, [dict(row, data=str(root/package))]))
+        self.assertFalse(application.library_sessions(chosen, [dict(row, state="exited")]))
+        for unsafe in ([row, row], [dict(row, manageable=False)], [dict(row, state="paused")]):
+            self.assertIsNone(application.library_sessions(chosen, unsafe)[0]["stop_token"])
+        args = Namespace(command="stop", app=package, expect=token)
+        with patch.object(application, "session_runtime", return_value=("runtime", {})), \
+                patch.object(transactions, "selection", return_value=chosen), \
+                patch.object(transactions, "ensure_selected"), patch.object(application.runtime, "call") as call:
+            call.return_value = dict(status="ok", result=dict(sessions=[dict(row, id="b"*64)]))
+            with self.assertRaises(transactions.Refusal):
+                application.sessions(args)
+            call.assert_called_once_with("runtime", ["sessions"], 30)
+            call.return_value = dict(status="ok", result=dict(sessions=[row]))
+            self.assertEqual(application.sessions(args)["stopped"], [row["id"]])
+            call.assert_called_with("runtime", ["stop", row["id"]], 120)

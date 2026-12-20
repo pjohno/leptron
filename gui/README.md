@@ -33,7 +33,28 @@ Import requires the built CLI with its native APK reader and the Library
 identity in the installation preview. A bare source CLI lacks that reader.
 Uninstall requires a compatible Runtime. It removes the application from
 the Library and keeps its data. Review any menu and Steam effects before
-confirming. There is no profile deletion option here.
+confirming. Uninstall keeps the profile available under Saved data.
+
+Select a compatible User or Steam Runtime and press Play. Selecting alone
+does not change your profile or Steam configuration. The Runtime records
+the preference after Android starts successfully. Closing the window leaves
+the launcher running. The GUI checks for external sessions too. Stop requests
+a graceful shutdown of the identified session. Running means the CLI cannot
+safely offer Stop. Wait for the session to end before making changes.
+
+Exit Steam before adding or removing its shortcut. Add to Steam uses the
+selected Runtime and shows the account for review. Removal can affect
+multiple accounts. Add to menu uses the saved application preference.
+Refresh after changes made outside Leptron. Use the CLI for account selection
+or repairs.
+
+Update application accepts a local APK, APKM or XAPK. Check the package,
+version and signing information before staging. Play starts the Android
+installation workflow. Check the recorded Android result after launch.
+
+The profile and backup selector shows allocated bytes when available.
+Delete permanently removes just the reviewed data. Uninstalled apps can
+still have a Saved data row, including when only a backup remains.
 
 If the outcome is uncertain, wait for activity to finish and Refresh to
 inspect the Library. Reopen Leptron before attempting another change.

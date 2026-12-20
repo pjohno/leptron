@@ -113,6 +113,7 @@ class Management(QWidget):
         self.host.refresh.setEnabled(ready)
         ready = ready and not self.host.runtimes.uncertain and not self.host.apps.uncertain
         self.host.apps.controls(ready)
+        ready = ready and not self.host.apps.play.pid and not self.host.apps.play.active
         self.host.runtimes.controls(ready)
         self.progress.setVisible(bool(self.phase and self.phase != "confirm"))
         self.recheck.setVisible(self.uncertain)

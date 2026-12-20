@@ -12,6 +12,9 @@ from PySide6.QtWidgets import (
 
 from .client import Query
 from .management import label
+from .play import Play
+from .profiles import Profiles
+from .shortcuts import Shortcuts
 
 
 def identity(library):
@@ -32,6 +35,7 @@ class Applications(QWidget):
         self.selected = None
         self.row = None
         self.ready = False
+        self.can_stop = False
         layout = QVBoxLayout(self)
         top = QHBoxLayout()
         top.addWidget(label("Applications", True), 1)
@@ -44,6 +48,8 @@ class Applications(QWidget):
         body = QHBoxLayout()
         layout.addLayout(body, 1)
         self.items = QListWidget()
+        self.items.setWordWrap(True)
+        self.items.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.items.setAccessibleName("Library applications")
         self.items.currentRowChanged.connect(self.show_details)
         body.addWidget(self.items, 2)
@@ -53,10 +59,21 @@ class Applications(QWidget):
         self.description = label()
         self.details.addWidget(self.name)
         self.details.addWidget(self.description)
+        self.play = Play(self, cli)
+        self.details.addWidget(self.play)
+        self.shortcuts = Shortcuts(self)
+        self.details.addWidget(self.shortcuts)
+        self.profiles = Profiles(self)
+        self.details.addWidget(self.profiles)
         self.details.addStretch()
+        actions = QHBoxLayout()
+        self.update_app = QPushButton("Update application")
+        self.update_app.clicked.connect(lambda: self.choose(True))
+        actions.addWidget(self.update_app)
         self.remove = QPushButton("Uninstall")
         self.remove.clicked.connect(self.uninstall)
-        self.details.addWidget(self.remove, alignment=Qt.AlignmentFlag.AlignLeft)
+        actions.addWidget(self.remove)
+        self.details.addLayout(actions)
         self.progress = QProgressBar()
         self.progress.setRange(0, 0)
         layout.addWidget(self.progress)
@@ -68,10 +85,12 @@ class Applications(QWidget):
         self.controls(False)
         self.library.setText("Reading Android Library…")
         self.target = None
+        self.profiles.data = None
+        self.shortcuts.entries.clear()
         self.rows = []
         self.items.clear()
         self.show_details(-1)
-        if not self.uncertain:
+        if not self.uncertain and not self.play.pid:
             self.message.clear()
 
     def inventory(self, data, error):
@@ -86,13 +105,20 @@ class Applications(QWidget):
             for row in rows:
                 if not isinstance(row["package"], str) or not row["package"] or not isinstance(row["state"], str):
                     raise ValueError
-                if row["state"] == "ready" and not row["stored"]["revision"]:
-                    raise ValueError
-        except (KeyError, TypeError, ValueError):
+                if row["state"] == "ready":
+                    records = row.get("android_installation", {}).get("records", [])
+                    if (not row["stored"]["revision"] or not isinstance(row.get("candidate", {}), dict)
+                            or not isinstance(records, list) or not all(isinstance(r, dict) for r in records)):
+                        raise ValueError
+        except (KeyError, TypeError, ValueError, AttributeError):
             self.library.setText("Incomplete Library inventory. Refresh or check the CLI version.")
             return
         self.target, self.rows = target, rows
+        if self.play.scanned != target:
+            self.play.active = {}
+        self.play.scan()
         self.library.setText(target[0])
+        self.append_retained()
         if not rows:
             self.description.setText("No applications in this Library.")
             return
@@ -102,6 +128,21 @@ class Applications(QWidget):
             if row["package"] == self.selected:
                 index = i
         self.items.setCurrentRow(index)
+
+    def append_retained(self):
+        present = {r["package"] for r in self.rows}
+        for package in sorted(self.profiles.retained() - present):
+            self.rows.append(dict(package=package, state="retained", name="Saved data · " + package))
+
+    def profile_inventory(self, data, error):
+        self.profiles.inventory(data)
+        if self.target is not None:
+            self.append_retained()
+            for row in self.rows[self.items.count():]:
+                self.items.addItem(row["name"])
+                if row["package"] == self.selected or self.items.currentRow() < 0:
+                    self.items.setCurrentRow(self.items.count() - 1)
+            self.profiles.select()
 
     def show_details(self, index):
         self.row = self.rows[index] if 0 <= index < len(self.rows) else None
@@ -114,32 +155,56 @@ class Applications(QWidget):
             if row["state"] == "ready":
                 stored = row["stored"]
                 version = stored.get("version_name") or stored.get("version_code") or "Unknown"
-                runtime = row.get("preferred_runtime")
-                tool = runtime.get("tool_id") if isinstance(runtime, dict) else None
-                self.description.setText(f"{self.selected}\n\nVersion  {version}\n"
-                                         f"Preferred runtime  {tool or 'Default'}")
+                lines = [self.selected, f"Library version  {version}"]
+                records = (row.get("android_installation") or {}).get("records", [])
+                if any(r.get("freshness") == "matches-stored-revision" for r in records):
+                    lines.append("Android installation recorded for this version.")
+                candidate = row.get("candidate") or {}
+                if candidate.get("state") == "pending":
+                    release = candidate.get("version_name")
+                    if not release or release == version:
+                        release = candidate.get("version_code")
+                    lines.append(f"Update {release} staged. Android will try it on next launch.")
+                elif candidate.get("state") == "rejected":
+                    lines.append("Android rejected the staged update.")
+                elif candidate.get("state") == "damaged":
+                    lines.append("The staged update needs attention.")
+                self.description.setText("\n".join(lines))
+            elif row["state"] == "retained":
+                self.name.setText("Saved data")
+                self.description.setText(f"{self.selected}\nApplication uninstalled.")
             else:
                 self.description.setText(f"{self.selected}\n\n{row.get('message') or row['state']}")
-        self.controls(self.ready)
+        self.play.select()
+        self.profiles.select()
+        self.controls(self.can_stop)
 
     def controls(self, ready):
-        self.ready = ready
+        self.can_stop = ready
         self.items.setEnabled(ready)
+        ready = ready and not self.play.pid and self.selected not in self.play.active
+        self.ready = ready
         self.progress.setVisible(self.phase in ("preview", "execute"))
         self.add.setEnabled(ready and self.target is not None)
-        self.remove.setVisible(bool(self.row))
+        self.play.controls()
+        self.shortcuts.controls()
+        self.profiles.controls()
+        installed = bool(self.row and self.row["state"] != "retained")
+        self.remove.setVisible(installed)
+        self.update_app.setVisible(installed)
+        self.update_app.setEnabled(bool(ready and installed and self.row["state"] == "ready"))
         self.remove.setEnabled(bool(ready and self.row and self.row["state"] == "ready"))
 
-    def choose(self):
+    def choose(self, update=False):
         if not self.add.isEnabled():
             return
         self.phase = "choose"
         self.host.management.controls()
         path, _ = QFileDialog.getOpenFileName(
-            self, "Import application", "", "Android packages (*.apk *.apkm *.xapk)",
+            self, "Update application" if update else "Import application", "", "Android packages (*.apk *.apkm *.xapk)",
             options=QFileDialog.Option.DontUseNativeDialog)
         if path:
-            self.preview(["install", path])
+            self.preview(["update" if update else "install", path])
         else:
             self.finish("")
 
@@ -150,9 +215,9 @@ class Applications(QWidget):
     def preview(self, args):
         self.args = args
         self.phase = "preview"
-        self.message.setText("Checking the package and Library…")
+        self.message.setText("Checking the requested change…")
         self.host.management.controls()
-        self.job.start(app_args=[*args, "--dry-run"])
+        self.job.start(app_args=args if args[0] == "profile" else [*args, "--dry-run"])
 
     def finish(self, text):
         self.phase = None
@@ -160,6 +225,13 @@ class Applications(QWidget):
         self.host.settled()
 
     def received(self, data, error):
+        if self.args[0] == "stop":
+            if error or data.get("status") != "ok" or data.get("stopped") != [self.play.stopping]:
+                self.finish(error or data.get("message") or "Could not confirm that the application stopped.")
+                self.play.scan()
+            else:
+                self.refresh_after("Stop requested.")
+            return
         executing = self.phase == "execute"
         try:
             if error:
@@ -173,6 +245,7 @@ class Applications(QWidget):
             if executing:
                 self.completed(data)
             else:
+                self.confirmed = data
                 self.review(data)
         except (KeyError, TypeError, ValueError, AttributeError):
             if executing:
@@ -183,13 +256,33 @@ class Applications(QWidget):
                 self.finish(error or "The Library or preview changed. Refresh and check your CLI version.")
 
     def review(self, data):
+        if self.args[0] in ("steam", "menu"):
+            if identity(data["library"]) != self.target:
+                raise ValueError
+            self.confirm(*self.shortcuts.review(data))
+            return
+        if self.args[0] == "profile":
+            self.confirm(*self.profiles.review(data))
+            return
         package = data["package"]
         if not isinstance(package, str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+", package):
             raise ValueError
         extra = []
-        if self.args[0] == "install":
+        if self.args[0] in ("install", "update"):
+            update = self.args[0] == "update"
+            if update and package != self.selected:
+                self.finish("Choose an update for " + self.selected + ".")
+                return
+            if update and data["state"] == "unchanged":
+                self.finish("This version is already stored or staged.")
+                return
+            if update and data["current_revision"] != self.row["stored"]["revision"]:
+                raise ValueError
+            if update and data["same_version_replacement"]:
+                self.finish("Replacing a different file with the same version requires the CLI.")
+                return
             digest = data["plan"]
-            if (identity(data["library"]) != self.target or data["state"] != "would-install"
+            if (identity(data["library"]) != self.target or data["state"] != ("would-stage" if update else "would-install")
                     or type(data["version_code"]) is not int
                     or data["signature_verification"] not in ("verified", "unverified")):
                 raise ValueError
@@ -203,6 +296,14 @@ class Applications(QWidget):
             else:
                 note += "Package signature verified."
                 action = "Import"
+            if update:
+                title = "Update application"
+                text = f"Stage {package} (version code {data['version_code']})?"
+                note = note.replace("Only import files", "Only stage files")
+                note += "\n\nAndroid will try the update on the next launch."
+                if data["replaces_candidate"]:
+                    note += " This replaces the staged update."
+                action = "Stage unverified" if extra else "Stage update"
         else:
             digest = data["digest"]
             plan = data["plan"]
@@ -216,6 +317,9 @@ class Applications(QWidget):
             text = f"Uninstall {package}?"
             note = f"Application data will be kept.\n{self.target[0]}\n\n" + "\n".join(data["summary"][2:])
             action = "Uninstall"
+        self.confirm(digest, title, text, note, action, extra)
+
+    def confirm(self, digest, title, text, note, action, extra=()):
         if not re.fullmatch("[0-9a-f]{64}", digest):
             raise ValueError
         self.phase = "confirm"
@@ -232,26 +336,40 @@ class Applications(QWidget):
         if box.clickedButton() != accept:
             self.finish("Cancelled. No application was changed.")
             return
-        self.confirmed = data
         self.phase = "execute"
         self.message.setText("Applying the confirmed change. Please keep Leptron open.")
         self.host.management.controls()
-        self.job.start(app_args=[*self.args, *extra, "--yes", "--expect", digest], digest=digest)
+        args = [*self.args, *extra]
+        if self.args[0] != "steam":
+            args.append("--yes")
+        self.job.start(app_args=[*args, "--expect", digest], digest=digest)
 
     def completed(self, data):
+        if self.args[0] in ("steam", "menu"):
+            self.refresh_after(self.shortcuts.completed(data))
+            return
+        if self.args[0] == "profile":
+            self.refresh_after(self.profiles.completed(data))
+            return
         package = self.confirmed["package"]
         if data["package"] != package or data["plan"] != self.confirmed["plan"]:
             raise ValueError
-        if self.args[0] == "install":
-            if (data["state"] != "stored" or identity(data["library"]) != self.target
+        if self.args[0] in ("install", "update"):
+            update = self.args[0] == "update"
+            if (data["state"] != ("staged" if update else "stored") or identity(data["library"]) != self.target
                     or data["signature_verification"] != self.confirmed["signature_verification"]):
                 raise ValueError
             self.selected = package
-            message = f"Imported {package}. Android installs it on first launch."
+            message = ("Update staged." if update else
+                       f"Imported {package}. Android installs it on first launch.")
         else:
             if data["state"] != "applied" or data["other_data"] != []:
                 raise ValueError
+            self.play.choice = None
             message = f"Uninstalled {package}. Application data was kept."
+        self.refresh_after(message)
+
+    def refresh_after(self, message):
         self.phase = None
         self.host.reload()
         self.message.setText(message)

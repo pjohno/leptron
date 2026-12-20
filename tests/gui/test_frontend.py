@@ -266,6 +266,130 @@ else:
                 self.assertIn("changed", page.message.text())
             self.assertEqual(start.call_count, 2)
 
+    def test_play_filters_compatibility_and_keeps_selection_local(self):
+        page = self.catalogue()
+        play = page.play
+        wait_until(lambda: not play.lookup.busy)
+        app = dict(library=dict(path="/library", id="lib"), revision="one", candidate=None,
+                   package=page.selected, preferred_runtime=dict(path="/a", tool_id="a"))
+        rows = [dict(tool_id="a", root="/a", version="1", place="standalone", launch_token="1"*64),
+                dict(tool_id="b", root="/b", version="2", place="steam", launch_token="2"*64),
+                dict(tool_id="old", root="/old", version="0", place="steam")]
+        play.populate(dict(application=app, runtimes=rows), "")
+        self.assertEqual(play.runtimes.count(), 2)
+        self.assertIn("User", play.runtimes.currentText())
+        play.runtimes.setCurrentIndex(1)
+        play.choose()
+        self.assertIn("Steam", play.runtimes.currentText())
+        self.assertIsNone(play.pid)
+        self.assertFalse(page.job.busy)
+        self.assertEqual(app["preferred_runtime"]["path"], "/a")
+        play.select()
+        wait_until(lambda: not play.lookup.busy)
+        play.populate(dict(application=dict(app, revision="other"), runtimes=rows), "")
+        self.assertFalse(play.button.isEnabled())
+
+    def test_update_rejects_changed_targets_and_stages_only(self):
+        from unittest.mock import patch
+        page = self.catalogue()
+        args = ["update", "/tmp/package.apkm"]
+        reply = dict(status="ok", package=page.selected, state="would-stage", plan="a"*64,
+                     signature_verification="verified", version_code=42, current_revision="one",
+                     same_version_replacement=False, replaces_candidate=None,
+                     library=dict(id="lib", path="/library"))
+        with patch.object(page.job, "start") as start:
+            for change in (dict(package="org.example.other"), dict(current_revision="new"),
+                           dict(library=dict(path="/library", id="new")), dict(same_version_replacement=True)):
+                page.preview(args)
+                page.received(dict(reply, **change), "")
+                self.assertIsNone(page.phase)
+                start.assert_called_with(app_args=[*args, "--dry-run"])
+            self.assertEqual(start.call_count, 4)
+            page.preview(args)
+
+            def stage():
+                box = self.app.activeModalWidget()
+                next((b for b in box.buttons() if b.text() == "Stage update"), box.defaultButton()).click()
+
+            QTimer.singleShot(0, stage)
+            page.received(reply, "")
+            start.assert_called_with(app_args=[*args, "--yes", "--expect", reply["plan"]], digest=reply["plan"])
+            page.received(dict(reply, state="staged"), "")
+            wait_until(page.host.refresh.isEnabled)
+            self.assertIn("staged", page.message.text())
+
+    def test_retained_data_is_separate_and_unknown_usage_is_explicit(self):
+        from leptron_gui.profiles import usage
+        page = self.catalogue()
+        page.clear()
+        library = dict(path="/library", id="lib", state="ready")
+        page.inventory(dict(library=library, apps=[]), "")
+        row = dict(package="org.example.kept", kind="retained", profile="/library/compatdata/org.example.kept",
+                   state="present", identity=[1, 2], size=None)
+        page.profile_inventory(dict(library=library, profiles=[row], backups=None), "")
+        page.host.settled()
+        self.assertEqual(page.selected, row["package"])
+        self.assertFalse(page.remove.isEnabled())
+        self.assertFalse(page.play.button.isEnabled())
+        self.assertIn("unknown", page.profiles.choices.currentText())
+        self.assertEqual(usage(0), "0 B")
+        self.assertIn("unknown", page.profiles.summary.text())
+        page.profiles.pending = ("retained", row)
+        plan = dict(action="remove", package=row["package"], profile=[1, 2, "id"], library="/library",
+                    id="lib", retained=dict(path=row["profile"]), revision=None)
+        reply = dict(state="planned", plan=plan, digest="a"*64)
+        self.assertIn("Permanently", page.profiles.review(reply)[2])
+        for change in (dict(action="remove-canonical"), dict(profile=[1, 3]), dict(id="other")):
+            with self.assertRaises(ValueError):
+                page.profiles.review(dict(reply, plan=dict(plan, **change)))
+
+    def test_backup_deletion_binds_target_and_marker(self):
+        page = self.catalogue()
+        key = page.selected + "/id"
+        path = "/library/.lepton/backups/" + key
+        page.profiles.pending = ("backup", dict(package=page.selected, id=key, path=path))
+        plan = dict(action="delete-backup", marker="lib", target=path)
+        reply = dict(state="planned", plan=plan, digest="a"*64)
+        self.assertEqual(page.profiles.review(reply)[1], "Delete backup")
+        for change in (dict(target="/other"), dict(action="restore"), dict(marker="other")):
+            with self.assertRaises(ValueError):
+                page.profiles.review(dict(reply, plan=dict(plan, **change)))
+        with self.assertRaises(ValueError):
+            page.profiles.completed(dict(deleted="some-other-id"))
+
+    def test_external_session_toggles_stop_and_blocks_conflicts(self):
+        from unittest.mock import patch
+        page = self.catalogue()
+        play = page.play
+        wait_until(lambda: not play.sessions.busy and not play.lookup.busy)
+        play.watch.stop()
+        play.runtimes.addItem("User", ("/rt", "a"*64))
+        play.scanned = page.target
+        session = dict(id="a"*64, package=page.selected, stop_token="b"*64)
+        report = dict(library=dict(path="/library", id="lib"), sessions=[session], status="ok")
+        play.observed(report, "")
+        self.assertEqual(play.button.text(), "Stop")
+        self.assertTrue(play.button.isEnabled())
+        self.assertFalse(play.runtimes.isEnabled())
+        self.assertFalse(page.remove.isEnabled())
+        self.assertFalse(page.update_app.isEnabled())
+        self.assertFalse(page.host.runtimes.install.isEnabled())
+        with patch.object(page.job, "start") as start:
+            play.button.click()
+            start.assert_called_once_with(app_args=["stop", page.selected, "--expect", session["stop_token"]],
+                                          digest=session["stop_token"])
+            self.assertFalse(play.button.isEnabled())
+            page.finish("")
+        play.observed(None, "Unavailable")
+        self.assertEqual(play.button.text(), "Running")
+        self.assertFalse(play.button.isEnabled())
+        with patch.object(page.host, "reload") as reload:
+            play.observed(dict(report, sessions=[]), "")
+            reload.assert_called_once()
+        page.host.settled()
+        self.assertEqual(play.button.accessibleName(), "Play")
+        self.assertTrue(page.remove.isEnabled())
+
     def test_missing_cli(self):
         w = self.window()
         wait_until(w.refresh.isEnabled)

@@ -136,3 +136,41 @@ class SteamIntegration(SteamHome):
         code, out, err = self.main("steam", "remove", "com.example.game")
         self.assertEqual(code, 0, err)
         self.assertIn("Removed \"Example Game\"", out)
+
+    def test_checked_shortcut_changes_bind_steam_files_and_runtime(self):
+        def command(*args, expected=0):
+            code, out, err = self.main("steam", *args, "--json")
+            self.assertEqual(code, expected, out + err)
+            return json.loads(out)
+
+        package = "com.example.game"
+        args = ["add", package, "--no-artwork", "--runtime", self.runtimes[0]["root"]]
+        preview = command(*args, "--dry-run")
+        self.assertEqual(preview["library"]["path"], str(self.root))
+        config = self.steam / "config/config.vdf"
+        original = config.read_bytes()
+        config.write_bytes(original + b"\n")
+        self.assertEqual(command(*args, "--expect", preview["digest"], expected=3)["reason"], "plan-changed")
+        self.assertFalse((self.user / "config/shortcuts.vdf").exists())
+        config.write_bytes(original)
+        from leptron import steam_shortcuts as shortcuts
+        config.write_text(shortcuts.with_mapping(original.decode(), preview["appid"], "other_tool"))
+        self.assertEqual(command(*args, "--dry-run", expected=3)["reason"], "appid-collision")
+        self.assertEqual(shortcuts.assignments(self.steam)[preview["appid"]], "other_tool")
+        config.write_bytes(original)
+        added = command(*args, "--expect", preview["digest"])
+        self.assertEqual(added["appid"], preview["appid"])
+        before = (self.user / "config/shortcuts.vdf").read_bytes()
+        self.assertEqual(command(*args, "--dry-run", expected=3)["reason"], "already-in-steam")
+        with mock.patch("leptron.application.matching_rows", return_value=(
+                [{"target": str(self.apk)}, {"target": str(self.apk) + "/."}], package)):
+            refused = command("remove", package, "--dry-run", expected=3)
+            self.assertEqual(refused["reason"], "ambiguous-shortcuts")
+        removal = command("remove", package, "--dry-run")
+        self.assertEqual(removal["removed"][0]["appid"], preview["appid"])
+        self.assertEqual(command("remove", package, "--expect", preview["digest"], expected=3)["reason"],
+                         "plan-changed")
+        self.assertEqual(before, (self.user / "config/shortcuts.vdf").read_bytes())
+        removed = command("remove", package, "--expect", removal["digest"])
+        self.assertEqual(removed["state"], "removed")
+        self.assertEqual(removed["removed"], removal["removed"])

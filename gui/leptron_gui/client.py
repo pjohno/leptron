@@ -6,7 +6,9 @@ import re
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTemporaryDir, QTimer, Signal
 
-COMMANDS = {"apps": ["list", "--json"], "version": ["version", "--json"],
+COMMANDS = {"menu": ["menu", "list", "--json"], "steam": ["steam", "list", "--json"],
+            "profiles": ["profile", "list", "--details", "--json"],
+            "apps": ["list", "--json"], "version": ["version", "--json"],
             "runtimes": ["runtime", "list", "--all", "--json"]}
 LIMIT = 4 * 1024 * 1024
 
@@ -82,7 +84,7 @@ def decode(query, output, code, digest=None):
             raise ValueError("Incompatible Leptron version response.")
         return version
 
-    if query == "apps":
+    if query in ("apps", "profiles", "menu", "steam"):
         return reply
     rows, notes, steam = (reply.get(key) for key in ("runtimes", "notes", "steam"))
     if not isinstance(rows, list) or not isinstance(notes, list) or not isinstance(steam, dict):

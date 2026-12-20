@@ -9,7 +9,7 @@ leptron self available [--prereleases] [--json]
 leptron self check [--prereleases] [--json]
 leptron self update [VERSION] [--prereleases] [--dry-run | --yes --expect DIGEST] [--json]
 leptron self rollback [--dry-run | --yes --expect DIGEST] [--json]
-leptron runtime list [--all] [--json]
+leptron runtime list [--all] [--for APP] [--json]
 leptron runtime info R [--verbose] [--timeout SECONDS] [--json]
 leptron runtime check R [--timeout SECONDS] [--json]
 leptron runtime available [--prereleases] [--json]
@@ -513,3 +513,26 @@ Leptron remembers the IDs and paths of previously selected Libraries in
 its own settings for dependency checks. Disconnecting one keeps that
 evidence. Reconnect a Library or explicitly select its new path when a
 Runtime removal is blocked by unavailable storage.
+
+## Application detail commands for graphical clients
+
+Use JSON for these requests. Refresh when the selected Library or target
+changes. Treat tokens as opaque and never retry an uncertain operation
+automatically.
+
+- `runtime list --for APP` returns the application identity and a
+  `launch_token` on compatible entries. Pass the corresponding absolute
+  root and token to `run APP --runtime ROOT --expect TOKEN`.
+- `session list --library` matches active canonical profiles in the
+  selected Library. Only offer `stop APP --expect TOKEN` with a current
+  non-null `stop_token`. The CLI checks ownership and the specific session
+  again before asking the Runtime to stop it.
+- `profile list --details` includes backup inventory and allocated byte
+  counts. A null size or backup inventory indicates unavailable information.
+  Obtain a fresh removal plan and confirm the exact profile or backup.
+- `update FILE --dry-run` includes Library identity and current revision.
+  Verify the package before submitting the checked staging command.
+- Preview `steam add APP --runtime ROOT` or `steam remove APP` with
+  `--dry-run`. Check the account or removal list and repeat with
+  `--expect DIGEST` in place of the preview flag. Exit Steam first.
+  Menu changes use `--dry-run` followed by `--yes --expect DIGEST`.

@@ -54,11 +54,18 @@ class Window(QMainWindow):
         self.refresh.setShortcut(QKeySequence(QKeySequence.StandardKey.Refresh))
         self.refresh.clicked.connect(self.reload)
         right.addWidget(self.refresh, alignment=Qt.AlignmentFlag.AlignRight)
-        self.queries = [Query(cli, "version", self), Query(cli, "runtimes", self), Query(cli, "apps", self)]
-        self.jobs = [*self.queries, self.apps.job, self.management.job, self.runtimes.job]
+        self.queries = [Query(cli, "version", self), Query(cli, "runtimes", self),
+                        Query(cli, "apps", self), Query(cli, "profiles", self)]
+        for kind in ("menu", "steam"):
+            query = Query(cli, kind, self)
+            query.completed.connect(lambda data, error, key=kind: self.show_shortcuts(key, data, error))
+            self.queries.append(query)
+        self.jobs = [*self.queries, self.apps.job, self.apps.play.lookup, self.apps.play.sessions,
+                     self.management.job, self.runtimes.job]
         self.queries[0].completed.connect(self.show_version)
         self.queries[1].completed.connect(self.show_inventory)
         self.queries[2].completed.connect(self.show_apps)
+        self.queries[3].completed.connect(self.show_profiles)
         self.closing = False
         self.reload()
 
@@ -78,13 +85,22 @@ class Window(QMainWindow):
     def settled(self):
         if not self.management.phase and not any(q.busy for q in self.queries):
             if self.closing:
-                self.close()
+                if not any(q.busy for q in self.jobs):
+                    self.close()
             else:
                 self.management.controls()
 
     def show_version(self, version, error):
         if not self.management.info:
             self.version.setText(error or f"CLI version {version}")
+        self.settled()
+
+    def show_shortcuts(self, kind, data, error):
+        self.apps.shortcuts.inventory(kind, data, error)
+        self.settled()
+
+    def show_profiles(self, data, error):
+        self.apps.profile_inventory(data, error)
         self.settled()
 
     def show_apps(self, data, error):

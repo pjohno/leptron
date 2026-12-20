@@ -679,6 +679,8 @@ class Purge(Installer):
         apk_path = app / (package + ".apk")
         self.assertEqual(apk_path.read_bytes(), base.read_bytes())
         preview = call("update", changed, "--dry-run")
+        self.assertEqual(preview["current_revision"], result["revision"])
+        self.assertEqual(preview["library"], plan["library"])
         self.assertTrue(preview["same_version_replacement"])
         args = ("update", changed, "--replace-same-version", "--accept-unverified", "--yes")
         # Decision 2e.7 D1: --yes alone confirms; without it a script is refused.

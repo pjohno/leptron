@@ -420,6 +420,10 @@ def cmd_runtime_list(args):
         from leptron import application, catalogue
         try:
             chosen, package, config, _ = application.app_config(args.app)
+            from leptron import transactions, library_format as fmt
+            with transactions.locked(chosen, package) as root:
+                candidate = fmt.load_candidate(root / package, config)
+                revision = candidate["config"]["revision"] if candidate else None
         except (catalogue.CatalogueError, OSError, ValueError) as exc:
             return local_failure(args, "Library operation refused", getattr(exc, "reason", "library-app"), exc)
         for row in found["runtimes"]:
@@ -429,7 +433,14 @@ def cmd_runtime_list(args):
                                                   "--profile", chosen[0] / "compatdata" / package], 90)
             row["app_profile"] = {"status": checked["status"], "reason": checked["reason"],
                                   "message": checked["message"]}
-        found["application"] = {"package": package, "preferred_runtime": application.preference(config)}
+            desc = row.get("describe") or {}
+            needed = {"launch-checked-revision", "launch-json", "launch-remembers-runtime"}
+            if (checked["status"] in ("ok", "new") and not row["duplicate"]
+                    and row["reason"] != "previous-copy" and needed.issubset(desc.get("capabilities", []))):
+                row["launch_token"] = application.launch_token(chosen, config, candidate, row["root"], desc)
+        found["application"] = {"package": package, "preferred_runtime": application.preference(config),
+                                "revision": config["revision"], "candidate": revision,
+                                "library": {"path": str(chosen[0]), "id": chosen[1]}}
     result = dict(found, status="ok", runtime_operations=["install-signed", "remove-registered"])
     emit(result, args.json, None if args.app else list_text(found, args.all))
     return EXIT_OK
@@ -1333,7 +1344,7 @@ def application_operation(args):
         result = application.retention(args)
     elif args.command in ("profile", "reset"):
         result = application.profiles(args)
-        if args.command == "profile" and args.profile_command == "list":
+        if args.command == "profile" and args.profile_command == "list" and not args.details:
             result = application.with_other_data(args, result)
     else:
         result = application.sessions(args)
@@ -1552,14 +1563,17 @@ def build_parser():
     run = commands.add_parser("run", help="start a Library app with its canonical App Profile")
     run.add_argument("app", metavar="APP")
     run.add_argument("--runtime", metavar="R")
+    run.add_argument("--expect", metavar="TOKEN", help="require the selection from runtime list --for")
     stop = commands.add_parser("stop", help="stop a Lepton session gracefully")
     stop_by = stop.add_mutually_exclusive_group(required=True)
     stop_by.add_argument("app", nargs="?", metavar="APP")
     stop_by.add_argument("--all", action="store_true")
     stop.add_argument("--runtime", metavar="R")
+    stop.add_argument("--expect", metavar="TOKEN", help="stop only the session from session list --library")
     sessions = commands.add_parser("session", help="inspect Lepton sessions")
     session_commands = sessions.add_subparsers(dest="session_command", required=True)
     session_list = session_commands.add_parser("list")
+    session_list.add_argument("--library", action="store_true", help="active sessions in the selected Library")
     session_info = session_commands.add_parser("info")
     session_info.add_argument("session")
     for sub in (session_list, session_info):
@@ -1601,6 +1615,7 @@ def build_parser():
                 sub.add_argument("--app", dest="target_app", metavar="APP", help="restore a retained App Profile")
         elif action == "list":
             sub.add_argument("--kept", action="store_true")
+            sub.add_argument("--details", action="store_true", help="include allocated bytes and backup inventory in JSON")
         elif action == "backups":
             sub.add_argument("app", metavar="APP", nargs="?")
         elif action != "list":
@@ -1694,6 +1709,7 @@ def build_parser():
     adding.add_argument("--artwork", metavar="KIND=FILE", action="append",
                         help="use your own image: portrait, horizontal, hero, logo or icon (repeatable)")
     adding.add_argument("--dry-run", action="store_true", help="check everything; change nothing")
+    adding.add_argument("--expect", metavar="DIGEST", help="require the reviewed Library shortcut and Runtime")
     art = steam_commands.add_parser(
         "artwork", help="add or renew an app's Steam artwork, e.g. after an update (Steam must be closed)")
     art.add_argument("app", metavar="APP|FILE", nargs="?")
@@ -1712,6 +1728,7 @@ def build_parser():
     removing_steam.add_argument("app", metavar="APP|FILE", nargs="?")
     removing_steam.add_argument("--google-play", action="store_true", help="the Google Play shortcut")
     removing_steam.add_argument("--dry-run", action="store_true", help="show what would be removed")
+    removing_steam.add_argument("--expect", metavar="DIGEST", help="require the reviewed Library shortcuts")
     listing_steam = steam_commands.add_parser("list", help="list the Steam shortcuts that use a Lepton Runtime")
     listing_steam.add_argument("app", metavar="APP|FILE", nargs="?")
     listing_steam.add_argument("--google-play", action="store_true", help="only the Google Play shortcut")

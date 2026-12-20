@@ -1,0 +1,161 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Leptron contributors
+"""Selected application data and checked profile or backup deletion."""
+import os
+
+from PySide6.QtWidgets import QComboBox, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
+
+from .management import label
+
+
+def usage(size):
+    if type(size) is not int or size < 0:
+        return "Size unknown"
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if size < 1024 or unit == "TiB":
+            return f"{size:.1f} {unit}" if unit != "B" else f"{size} B"
+        size /= 1024
+
+
+class Profiles(QWidget):
+    def __init__(self, page):
+        super().__init__()
+        self.page = page
+        self.data = None
+        self.entries = []
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        self.summary = label()
+        layout.addWidget(self.summary)
+        bar = QHBoxLayout()
+        self.choices = QComboBox()
+        self.choices.setAccessibleName("Profiles and backups")
+        self.choices.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.delete = QPushButton("Delete…")
+        self.delete.clicked.connect(self.preview)
+        self.choices.currentIndexChanged.connect(self.controls)
+        bar.addWidget(self.choices, 1)
+        bar.addWidget(self.delete)
+        layout.addLayout(bar)
+
+    def inventory(self, data):
+        self.data = None
+        try:
+            if (not isinstance(data["profiles"], list)
+                    or data["backups"] is not None and not isinstance(data["backups"], list)):
+                return
+            for item in data["profiles"] + (data["backups"] or []):
+                if not isinstance(item["package"], str):
+                    return
+            self.data = data
+        except (KeyError, TypeError):
+            pass
+
+    def matches(self):
+        lib = (self.data or {}).get("library")
+        return isinstance(lib, dict) and (lib.get("path"), lib.get("id")) == self.page.target
+
+    def retained(self):
+        if not self.matches():
+            return set()
+        return {i["package"] for i in self.data["profiles"] + (self.data["backups"] or [])}
+
+    def select(self):
+        self.choices.clear()
+        self.entries = []
+        row = self.page.row
+        self.setVisible(bool(row))
+        self.summary.setText("Profile information unavailable")
+        if row and self.matches():
+            for item in self.data["profiles"]:
+                if item["package"] == row["package"]:
+                    self.add(item, item.get("kind"))
+            count = len(self.entries)
+            backups = self.data["backups"]
+            for item in backups or []:
+                if item["package"] == row["package"]:
+                    self.add(item, "backup")
+            total = str(len(self.entries) - count) if backups is not None else "unknown"
+            self.summary.setText(f"Profiles  {count}     Backups  {total}")
+        self.choices.setVisible(bool(self.entries))
+        self.delete.setVisible(bool(self.entries))
+        self.controls()
+
+    def add(self, item, kind):
+        title = {"canonical": "App Profile", "retained": "Retained profile",
+                 "backup": "Backup", "other": "Other data"}.get(kind, "Unverified profile")
+        if kind == "backup":
+            title += " " + str(item.get("time") or item.get("id"))[:16].replace("T", " ")
+        if kind == "other":
+            title += " · " + str(item.get("origin", ""))
+        self.entries.append((kind, item))
+        self.choices.addItem(f"{title} · {usage(item.get('size'))}")
+
+    def controls(self):
+        index = self.choices.currentIndex()
+        if index < 0:
+            self.delete.setEnabled(False)
+            return
+        kind, item = self.entries[index]
+        path = item.get("path") or item.get("profile") or ""
+        self.choices.setToolTip(str(item.get("reason") or "") + "\n" + str(path))
+        enabled = (kind == "backup" and isinstance(item.get("id"), str) and bool(item["id"]) or
+                   kind in ("canonical", "retained", "other") and item.get("state") == "present")
+        self.delete.setEnabled(bool(self.page.ready and enabled))
+
+    def preview(self):
+        if not self.delete.isEnabled():
+            return
+        self.pending = self.entries[self.choices.currentIndex()]
+        kind, item = self.pending
+        if kind == "backup":
+            args = ["delete-backup", item["id"]]
+        elif kind == "other":
+            args = ["remove", item["profile"]]
+        else:
+            args = ["remove", item["package"]]
+            if kind == "canonical":
+                args.append("canonical")
+        self.page.preview(["profile", *args])
+
+    def review(self, data):
+        kind, item = self.pending
+        plan = data["plan"]
+        package = item["package"]
+        root, marker = self.page.target
+        path = item.get("path") or item.get("profile")
+        if data["state"] != "planned" or not isinstance(path, str) or not os.path.isabs(path):
+            raise ValueError
+        if kind == "backup":
+            if (plan["action"] != "delete-backup" or plan["marker"] != marker or plan["target"] != path
+                    or not item["id"].startswith(package + "/")):
+                raise ValueError
+            name = "backup"
+        else:
+            action = "remove-canonical" if kind == "canonical" else "remove"
+            if (plan["action"] != action or plan["package"] != package
+                    or (plan["library"], plan["id"]) != (root, marker)):
+                raise ValueError
+            if kind == "other":
+                if plan["profile"] != path:
+                    raise ValueError
+            elif not isinstance(plan["profile"], list) or not plan["profile"]:
+                raise ValueError
+            elif plan["profile"][:2] != item["identity"]:
+                raise ValueError
+            elif kind == "retained" and (plan["retained"]["path"] != path or plan["revision"] is not None):
+                raise ValueError
+            name = "profile"
+        return (data["digest"], f"Delete {name}", f"Permanently delete this {name} for {package}?",
+                f"{path}\n\nThis permanently erases the selected data. It cannot be undone. "
+                "No application will be uninstalled.", "Delete permanently")
+
+    def completed(self, data):
+        kind, item = self.pending
+        if kind == "backup":
+            if data["deleted"] != item["id"]:
+                raise ValueError
+            return "Backup deleted."
+        if data["state"] != "applied" or data["plan"] != self.page.confirmed["plan"]:
+            raise ValueError
+        return "Profile deleted."

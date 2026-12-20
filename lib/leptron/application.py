@@ -180,12 +180,22 @@ def set_runtime(args):
     return result
 
 
+def launch_token(chosen, config, candidate, tool, desc):
+    """Bind a compatible selection to the exact Library app and Runtime."""
+    pending = (candidate["config"]["revision"], bool(candidate["rejected"])) if candidate else None
+    return transactions.plan_digest([chosen, config["package"], config["revision"], pending, str(tool),
+                                     desc.get("tool_id"), desc.get("version"), desc.get("image_id")])
+
+
 def launch(args, apply=False):
     if apply and (args.dry_run or args.yes or args.expect or args.accept_unverified or args.obb
                   or args.replace_same_version):
         raise transactions.Refusal("invalid-options", "Preview and verify the APK during staging, before using --now.")
     app = args.file if apply else args.app
     chosen, package, config, file = app_config(app)
+    expected = getattr(args, "expect", None)
+    if expected is not None and not args.runtime:
+        raise transactions.Refusal("runtime-choice-required", "Choose the reviewed Runtime.")
     tool, desc = app_runtime(config, getattr(args, "runtime", None), "launch-checked-revision", args, package)
     if preference(config) is None:
         _, config, file = app_config(app)[1:]
@@ -196,6 +206,12 @@ def launch(args, apply=False):
         if current != config or file != checked:
             raise transactions.Refusal("app-changed", "The Library app changed while choosing its Runtime. Try again.")
         candidate = fmt.load_candidate(checked.parent, current, verify=True)
+    if expected is not None:
+        if expected != launch_token(chosen, current, candidate, tool, desc):
+            raise transactions.Refusal("plan-changed", "The application or Runtime changed. Refresh before playing.")
+        transactions.ensure_selected(chosen)
+        require_ok(runtime.call(tool, ["check", "--library", chosen[0], "--package", package,
+                                       "--profile", chosen[0] / fmt.PROFILES / package], 90))
     entry, problem = runtime.entry_point(tool)
     if problem:
         raise RuntimeFailure(problem)
@@ -211,9 +227,43 @@ def launch(args, apply=False):
     return subprocess.call(command + ["--", str(file)])
 
 
+def library_sessions(chosen, rows):
+    """Only exact canonical profile paths identify a Library launch, including Steam."""
+    base = chosen[0] / fmt.PROFILES
+    active = {}
+    for row in rows:
+        path = row.get("data")
+        if not isinstance(path, str) or row.get("state") not in ("running", "paused", "stopping"):
+            continue
+        package = Path(path).name
+        if fmt.PACKAGE.fullmatch(package) and str(base / package) == path:
+            active.setdefault(package, []).append(row)
+    result = []
+    for package, group in active.items():
+        row = group[0]
+        token = None
+        identifier = row.get("id")
+        if (len(group) == 1 and row["state"] == "running" and row.get("manageable") is True
+                and isinstance(identifier, str) and fmt.DIGEST.fullmatch(identifier)):
+            token = transactions.plan_digest([chosen, package, identifier])
+        result.append(dict(row, package=package, stop_token=token))
+    return result
+
+
 def sessions(args):
     tool, _ = session_runtime("sessions", getattr(args, "runtime", None))
     rows = require_ok(runtime.call(tool, ["sessions"], 30))["sessions"]
+    if getattr(args, "library", False) or getattr(args, "expect", None) is not None:
+        chosen = transactions.selection()
+        active = library_sessions(chosen, rows)
+        if args.command == "session":
+            return {"sessions": active, "library": {"id": chosen[1], "path": str(chosen[0])}}
+        selected = next((row for row in active if row["package"] == args.app), None)
+        if not selected or not selected["stop_token"] or selected["stop_token"] != args.expect:
+            raise transactions.Refusal("session-changed", "The session changed or cannot be stopped safely.")
+        transactions.ensure_selected(chosen)
+        require_ok(runtime.call(tool, ["stop", selected["id"]], 120))
+        return {"stopped": [selected["id"]]}
     if args.command == "stop":
         matches = [row for row in rows if row.get("manageable") is True and row.get("state") == "running"]
         if not args.all:
@@ -278,6 +328,10 @@ def backup_size(root, item):
     except (OSError, RuntimeError, ValueError):
         return None
 
+    return allocated_size(path)
+
+
+def allocated_size(path):
     # Android files owned by subordinate IDs may need Podman's user namespace.
     for prefix in ([], ["podman", "unshare"]):
         try:
@@ -289,6 +343,42 @@ def backup_size(root, item):
         except (OSError, subprocess.TimeoutExpired, ValueError, IndexError):
             return None
     return None
+
+
+def profile_details(args, result):
+    """Optional inventory for the selected Library, including orphaned backups."""
+    chosen = transactions.selection()
+    root = chosen[0]
+    if result["library"] != {"path": str(root), "id": chosen[1]}:
+        raise transactions.Refusal("library-changed", "Refresh the selected Library.")
+    if not args.kept:
+        result = with_other_data(args, result)
+    base = root / fmt.PROFILES
+    for row in result["profiles"]:
+        if row["kind"] not in ("canonical", "retained"):
+            if row.get("size_complete") is not True:
+                row["size"] = None
+            continue
+        path = base / row["package"]
+        row["size"] = None
+        try:
+            if (row["state"] == "present" and path.resolve() == path and path.is_dir()
+                    and str(path) == row["profile"]):
+                info = path.stat()
+                row["identity"] = [info.st_dev, info.st_ino]
+                row["size"] = allocated_size(path)
+        except (OSError, RuntimeError):
+            row["state"] = "unavailable"
+    try:
+        tool, _ = session_runtime("migrate", args.runtime)
+        records = require_ok(runtime.call(tool, ["migrate", "backups", "--library", root], 90))["backups"]
+        result["backups"] = [dict(id=item["id"], package=item["package"], path=item["path"],
+                                  time=item.get("time"), reason=item.get("reason"), size=backup_size(root, item))
+                             for item in records if fmt.PACKAGE.fullmatch(item["package"])]
+    except (transactions.Refusal, RuntimeFailure):
+        result["backups"] = None
+    transactions.ensure_selected(chosen)
+    return result
 
 
 def profiles(args):
@@ -331,7 +421,11 @@ def profiles(args):
                     item for item in checked if item["state"] != "active"]
         if args.kept:
             result = [item for item in result if item["kind"] == "retained"]
-        return {"profiles": result, "retention_evidence": kept_state}
+        inventory = {"profiles": result, "retention_evidence": kept_state}
+        if getattr(args, "details", False):
+            inventory["library"] = {key: report["library"][key] for key in ("path", "id")}
+            return profile_details(args, inventory)
+        return inventory
 
     wanted = getattr(args, "runtime", None)
     library_root, identity, _ = transactions.selection()
@@ -860,7 +954,8 @@ def desktop_menu(args):
         for app in packages:
             verb = "Remove" if action == "remove" else "Adopt" if app in old else "Add or refresh"
             summary.append("{} desktop menu entry for {}.".format(verb, app))
-        return dict(state="planned", summary=summary, digest=digest)
+        return dict(state="planned", summary=summary, digest=digest, packages=packages, existing=bool(rows),
+                    library={"path": str(chosen[0]), "id": chosen[1]})
 
     summary = []
     with transactions.locked(chosen, None, write=True, allow_missing=True) as root:
@@ -991,6 +1086,20 @@ def artwork_summary(planned, written, report, error):
             "icon_source": report.get("icon"), "error": error}
 
 
+def shortcut_review(args, chosen, changes, result):
+    """Bind a Library shortcut confirmation to the affected Steam files."""
+    expected = getattr(args, "expect", None)
+    if chosen is None:
+        if expected is not None:
+            raise transactions.Refusal("not-library", "Choose a Library application.")
+        return
+    before = [(str(path), hashlib.sha256(original).hexdigest()) for path, original, _ in changes]
+    digest = transactions.plan_digest([args.steam_command, chosen, before, result])
+    if expected is not None and expected != digest:
+        raise transactions.Refusal("plan-changed", "Steam or the selected Library changed. Review again.")
+    result.update(digest=digest, library={"path": str(chosen[0]), "id": chosen[1]})
+
+
 def steam_add(args):
     from leptron import artwork
     from leptron import steam_shortcuts as shortcuts
@@ -998,6 +1107,8 @@ def steam_add(args):
     extra = []
     chosen = package = None
     images = artwork_choices(args)
+    if getattr(args, "expect", None) is not None and not args.runtime:
+        raise transactions.Refusal("runtime-choice-required", "Choose a Runtime for this shortcut.")
     if args.google_play:
         if args.app:
             raise transactions.Refusal("invalid-options", "Give either APP or --google-play.")
@@ -1049,6 +1160,13 @@ def steam_add(args):
                   "appid": details["appid"], "runtime": desc["tool_id"],
                   "runtime_version": str(desc.get("version") or "").lstrip("v"),
                   "reused_compatdata": details["reused_compatdata"], "target": str(target)}
+        if chosen and args.runtime:
+            if args.dry_run or getattr(args, "expect", None) is not None:
+                if details["appid"] in shortcuts.assignments(root):
+                    raise transactions.Refusal("appid-collision",
+                        "Steam already has a compatibility setting for this AppID. Nothing was changed.")
+            result.update(revision=config["revision"])
+        shortcut_review(args, chosen if args.runtime else None, changes, result)
         if args.dry_run:
             return dict(result, state="planned", artwork={"planned": bool(source or images),
                                                           "chosen": sorted(images)})
@@ -1122,7 +1240,13 @@ def steam_remove(args):
     from leptron import steam_shortcuts as shortcuts
     if not args.app and not args.google_play:
         raise transactions.Refusal("invalid-options", "Name the app, or use --google-play.")
-    root, rows, _ = shortcut_rows(args)
+    chosen = None
+    if not args.google_play and fmt.PACKAGE.fullmatch(args.app) and not external_file(args.app):
+        try:
+            chosen = transactions.selection()
+        except transactions.Refusal:
+            pass
+    root, rows, complete = shortcut_rows(args)
     rows, package = matching_rows(rows, args)
     try:
         changes, removed = [], []
@@ -1132,8 +1256,17 @@ def steam_remove(args):
             removed += gone
         if not removed:
             return {"package": package, "state": "unchanged", "removed": []}
+        if len({path for path, _, _ in changes}) != len(changes):
+            raise transactions.Refusal("ambiguous-shortcuts",
+                "Steam has shortcuts for multiple package files. Review them in Steam. Nothing was changed.")
+        result = {"package": package, "removed": removed}
+        if not complete and getattr(args, "expect", None) is not None:
+            raise transactions.Refusal("incomplete", "Some Steam accounts could not be checked.")
+        shortcut_review(args, chosen if complete else None, changes, result)
         if args.dry_run:
-            return {"package": package, "state": "planned", "removed": removed}
+            return dict(result, state="planned")
+        if chosen:
+            transactions.ensure_selected(chosen)
         steam_closed(args)
         shortcuts.write(changes)
     except (shortcuts.SteamError, ValueError, UnicodeError) as exc:
@@ -1148,7 +1281,7 @@ def steam_remove(args):
             continue
         gone += [str(path) for path in more_gone]
         kept += [str(path) for path in more_kept]
-    return {"package": package, "state": "removed", "removed": removed,
+    return {**result, "state": "removed",
             "artwork": {"removed": gone, "kept": kept, "error": error}}
 
 
