@@ -1624,6 +1624,8 @@ def build_parser():
         if action == "remove":
             sub.add_argument("kind", nargs="?", choices=("canonical", "other"),
                              help="delete the entire App Profile or all other profiles for APP. Omit for a single path or retained package")
+            sub.add_argument("--unverified", action="store_true",
+                             help="with canonical: delete an App Profile no Runtime can confirm (for example from before v0.5.0)")
         if action in ("inspect", "reconstruct"):
             sub.add_argument("--source-runtime", action="append", default=[])
             sub.add_argument("--package")

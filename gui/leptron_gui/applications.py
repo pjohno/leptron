@@ -31,6 +31,7 @@ class Applications(QWidget):
         self.job = Query(cli, "app-install", self, cache=host.cache)
         self.job.completed.connect(self.received)
         self.phase = None
+        self.args = []
         self.uncertain = False
         self.selected = None
         self.row = None
@@ -240,7 +241,12 @@ class Applications(QWidget):
                 if executing and (data["status"] == "error" or data["reason"] in
                                   ("outcome-unknown", "menu-cleanup-incomplete")):
                     raise ValueError
-                self.finish(data["message"])
+                if (not executing and self.args[0] == "profile" and self.args[-1] == "canonical"
+                        and data["reason"] == "profile-ownership-unknown"):
+                    # No Runtime can confirm this data. Preview the unverified deletion instead.
+                    self.preview([*self.args, "--unverified"])
+                    return
+                self.finish(self.refusal_text(data))
                 return
             if executing:
                 self.completed(data)
@@ -254,6 +260,14 @@ class Applications(QWidget):
                             + (error or data.get("message", "")))
             else:
                 self.finish(error or "The Library or preview changed. Refresh and check your CLI version.")
+
+    def refusal_text(self, data):
+        if "--unverified" in self.args and data["reason"] in ("runtime-unavailable", "runtime-capability"):
+            return "Deleting this older data needs a newer Lepton Runtime."
+        if self.args[0] == "uninstall" and data["reason"] == "profile-ownership-unknown":
+            return ("This app's saved data cannot be verified, so it cannot be kept. "
+                    "Delete its App Profile first, then uninstall.")
+        return data["message"]
 
     def review(self, data):
         if self.args[0] in ("steam", "menu"):

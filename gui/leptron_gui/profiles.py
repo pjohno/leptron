@@ -132,7 +132,10 @@ class Profiles(QWidget):
                 raise ValueError
             name = "backup"
         else:
-            action = "remove-canonical" if kind == "canonical" else "remove"
+            unverified = "--unverified" in self.page.args
+            if unverified and kind != "canonical":
+                raise ValueError
+            action = ("remove-unverified" if unverified else "remove-canonical") if kind == "canonical" else "remove"
             if (plan["action"] != action or plan["package"] != package
                     or (plan["library"], plan["id"]) != (root, marker)):
                 raise ValueError
@@ -145,7 +148,15 @@ class Profiles(QWidget):
                 raise ValueError
             elif kind == "retained" and (plan["retained"]["path"] != path or plan["revision"] is not None):
                 raise ValueError
+            if unverified and (plan["profile"][2] != path or plan["ownership"] != "unverified"):
+                raise ValueError
             name = "profile"
+        if kind == "canonical" and "--unverified" in self.page.args:
+            return (data["digest"], "Delete unverified data",
+                    f"Leptron cannot verify who made the App Profile for {package}. Delete it permanently anyway?",
+                    f"{path}\n\nThis data may come from an older Lepton version. It cannot be checked, "
+                    "converted or kept. All saves and shared files in it are erased. It cannot be undone. "
+                    "No application will be uninstalled.", "Delete anyway")
         return (data["digest"], f"Delete {name}", f"Permanently delete this {name} for {package}?",
                 f"{path}\n\nThis permanently erases the selected data. It cannot be undone. "
                 "No application will be uninstalled.", "Delete permanently")

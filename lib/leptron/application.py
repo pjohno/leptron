@@ -636,8 +636,15 @@ def retention(args):
             if resolved != package:
                 raise transactions.Refusal("profile-ownership-unknown", "Choose the app this retained profile belongs to.")
     wanted = args.runtime
-    tool, _ = (app_runtime(config, wanted, "profile-retention") if preference(config) or wanted
-               else session_runtime("profile-retention"))
+    try:
+        tool, _ = (app_runtime(config, wanted, "profile-retention") if preference(config) or wanted
+                   else session_runtime("profile-retention"))
+    except (transactions.Refusal, RuntimeFailure):
+        # A saved preference may name a Runtime that is gone or too old. Any
+        # Runtime with retention support checks the same Library data.
+        if wanted or not preference(config):
+            raise
+        tool, _ = session_runtime("profile-retention")
     transactions.ensure_selected(chosen)
     command = ["profile-retention", action, "--library", chosen[0], "--library-id", chosen[1], "--package", package]
     if args.yes and not getattr(args, "dry_run", False):
@@ -752,8 +759,32 @@ def combined(parts):
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
 
+def remove_unverified(args):
+    """Delete a canonical App Profile no Runtime can confirm, such as one made
+    before v0.5.0. The Runtime still checks the path, owner and idle state."""
+    chosen = transactions.selection()
+    package = args.app
+    if package != Path(package).name or not fmt.PACKAGE.fullmatch(package):
+        raise transactions.Refusal("invalid-profile", "Use the exact package ID.")
+    tool, _ = session_runtime("profile-remove-unverified", args.runtime)
+    transactions.ensure_selected(chosen)
+    command = ["profile-retention", "remove-unverified", "--library", chosen[0], "--library-id", chosen[1],
+               "--package", package]
+    if args.yes and not getattr(args, "dry_run", False):
+        command += ["--yes", "--expect", args.expect]
+    result = require_ok(runtime.call(tool, command, 1800))
+    return dict(result, package=package, summary=[
+        f"Permanently delete the App Profile for {package}? No Runtime can confirm who made it, so it cannot "
+        "be checked, converted or kept.", str(chosen[0] / fmt.PROFILES / package),
+        "This includes all saves and shared files. The app and other profiles will be kept."])
+
+
 def remove_profile(args):
     """Remove by app and kind, retained package, or exact profile path."""
+    if getattr(args, "unverified", False):
+        if args.kind != "canonical":
+            raise transactions.Refusal("usage", "--unverified only applies to 'canonical'.")
+        return remove_unverified(args)
     if args.kind == "other":
         return reset_all(args, other_only=True)
     if args.kind == "canonical":
@@ -764,7 +795,13 @@ def remove_profile(args):
                    "--package", package]
         if args.yes and not getattr(args, "dry_run", False):
             command += ["--yes", "--expect", args.expect]
-        result = require_ok(runtime.call(tool, command, 1800))
+        try:
+            result = require_ok(runtime.call(tool, command, 1800))
+        except RuntimeFailure as exc:
+            if exc.outcome.get("reason") == "profile-ownership-unknown":
+                exc.outcome["message"] = (str(exc.outcome.get("message") or "") + " If no Runtime can confirm it, "
+                                          f"preview 'leptron profile remove {package} canonical --unverified'.")
+            raise
         return dict(result, package=package, summary=[
             f"Permanently delete the entire App Profile for {package}, including saves and shared files?",
             str(chosen[0] / fmt.PROFILES / package), "The app and other profiles will be kept."])

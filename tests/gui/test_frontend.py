@@ -431,6 +431,54 @@ else:
             with self.assertRaises(ValueError):
                 page.profiles.review(dict(reply, plan=dict(plan, **change)))
 
+    def test_unverifiable_profile_can_still_be_deleted_after_confirmation(self):
+        from unittest.mock import patch
+        page = self.catalogue()
+        package = page.selected
+        path = "/library/compatdata/" + package
+        item = dict(package=package, kind="canonical", profile=path, state="present", identity=[1, 2], size=None)
+        page.profiles.pending = ("canonical", item)
+        refusal = dict(status="refused", reason="profile-ownership-unknown",
+                       message="Confirm the canonical App Profile ownership in Runtime inspection.")
+        plan = dict(action="remove-unverified", package=package, library="/library", id="lib",
+                    profile=[1, 2, path], ownership="unverified", app_present=True, receipts=[])
+        reply = dict(status="ok", state="planned", plan=plan, digest="a" * 64)
+        with patch.object(page.job, "start") as start:
+            page.preview(["profile", "remove", package, "canonical"])
+            page.received(refusal, "")
+            start.assert_called_with(app_args=["profile", "remove", package, "canonical", "--unverified"])
+            self.assertEqual(page.phase, "preview")
+            prompts = []
+
+            def accept():
+                box = self.app.activeModalWidget()
+                prompts.append((box.text(), box.informativeText()))
+                next(b for b in box.buttons() if b.text() == "Delete anyway").click()
+
+            QTimer.singleShot(0, accept)
+            page.received(reply, "")
+            self.assertIn("cannot verify", prompts[0][0])
+            self.assertIn("cannot be checked, converted or kept", prompts[0][1])
+            start.assert_called_with(app_args=["profile", "remove", package, "canonical", "--unverified", "--yes",
+                                               "--expect", "a" * 64], digest="a" * 64)
+            page.received(dict(status="ok", state="applied", plan=plan), "")
+            self.assertIn("Profile deleted", page.message.text())
+            wait_until(page.host.refresh.isEnabled)
+            for change in (dict(profile=[1, 2, "/elsewhere"]), dict(profile=[1, 3, path]),
+                           dict(action="remove-canonical"), dict(ownership="checked")):
+                page.args = ["profile", "remove", package, "canonical", "--unverified"]
+                page.phase = "preview"
+                page.received(dict(reply, plan=dict(plan, **change)), "")
+                self.assertIn("changed", page.message.text())
+            page.args = ["profile", "remove", package, "canonical", "--unverified"]
+            page.phase = "preview"
+            page.received(dict(status="refused", reason="runtime-unavailable", message="Install a Runtime."), "")
+            self.assertIn("needs a newer Lepton Runtime", page.message.text())
+            page.args = ["uninstall", package, "--keep-data"]
+            page.phase = "preview"
+            page.received(refusal, "")
+            self.assertIn("Delete its App Profile first", page.message.text())
+
     def test_backup_deletion_binds_target_and_marker(self):
         page = self.catalogue()
         key = page.selected + "/id"

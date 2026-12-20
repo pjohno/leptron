@@ -312,6 +312,54 @@ class RuntimeFlows(HomeTestCase):
             self.assertEqual(code, 0, err)
             self.assertEqual(self.applied(), [command])
 
+    def test_unverified_canonical_removal_previews_then_deletes(self):
+        args = ("profile", "remove", "com.example.game", "canonical", "--unverified")
+        code, out, err = self.main(*args)
+        self.assertEqual(code, 0, err)
+        self.assertIn("No Runtime can confirm who made it", out)
+        self.assertEqual(self.applied(), [])
+        code, out, err = self.main(*args, "--yes")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.applied(), [["profile-retention", "remove-unverified"]])
+        call = self.fake.calls[-1]
+        self.assertEqual(call[call.index("--package") + 1], "com.example.game")
+        code, _, err = self.main("profile", "remove", "com.example.game", "other", "--unverified")
+        self.assertNotEqual(code, 0)
+        self.assertIn("only applies to 'canonical'", err)
+        code, _, err = self.main("profile", "remove", "../escape", "canonical", "--unverified")
+        self.assertNotEqual(code, 0)
+        self.assertEqual(len(self.applied()), 1)
+
+    def test_unknown_ownership_refusal_names_the_unverified_removal(self):
+        refusal = {"status": "refused", "reason": "profile-ownership-unknown", "source": "runtime",
+                   "message": "Confirm the canonical App Profile ownership in Runtime inspection.", "exit_code": 3,
+                   "result": {"status": "refused", "reason": "profile-ownership-unknown"}}
+        with mock.patch("leptron.runtime.call", return_value=refusal):
+            code, out, err = self.main("profile", "remove", "com.example.game", "canonical", "--json")
+        self.assertEqual(code, 3)
+        reply = json.loads(out)
+        self.assertEqual(reply["reason"], "profile-ownership-unknown")
+        self.assertIn("leptron profile remove com.example.game canonical --unverified", reply["message"])
+
+    def test_uninstall_falls_back_when_the_preferred_runtime_is_gone(self):
+        from leptron import application, transactions
+
+        def chooser(capability, wanted=None):
+            if wanted:
+                raise transactions.Refusal("not-found", "No Lepton Runtime called '{}' was found.".format(wanted))
+            return "/fake", {"capabilities": [capability]}
+
+        path = self.root / "com.example.game/config.json"
+        config = json.loads(path.read_text())
+        config["preferred_runtime"] = {"tool_id": "lepton_gone", "path": "/gone"}
+        path.write_text(json.dumps(config))
+        with mock.patch("leptron.application.session_runtime", chooser):
+            code, out, err = self.main("uninstall", "com.example.game", "--keep-data", "--yes")
+            self.assertEqual(code, 0, out + err)
+            self.assertEqual(self.applied(), [["profile-retention", "uninstall"]])
+            code, out, err = self.main("uninstall", "com.example.game", "--keep-data", "--runtime", "named", "--json")
+            self.assertEqual(json.loads(out)["reason"], "not-found")
+
     def test_profile_remove_takes_any_other_data_path(self):
         code, out, err = self.main("profile", "remove", self.old, "--yes")
         self.assertEqual(code, 0, out + err)
