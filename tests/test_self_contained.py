@@ -22,7 +22,7 @@ STDLIB = {
     "pathlib", "re", "select", "shutil", "signal", "stat", "subprocess", "sys", "tarfile", "tempfile",
     "textwrap", "time", "unittest", "datetime", "getpass", "shlex", "string", "collections", "copy", "gzip", "importlib",
     "functools", "urllib", "http", "ssl", "socket", "threading", "socketserver", "struct", "uuid", "zipfile", "zlib",
-    "ctypes", "atexit", "base64",
+    "runpy", "ctypes", "atexit", "base64",
 }
 OWN = {"leptron", "support", "steam_cases", "steam_home", "library_cases"}
 SKIP_DIRS = {"__pycache__", "dist", ".git"}
@@ -67,6 +67,8 @@ class SelfContained(unittest.TestCase):
             source = path.read_text(encoding="utf-8")
             tree = ast.parse(source, str(path), feature_version=(3, 9))
             allowed = STDLIB | OWN
+            if path == ROOT / "tests/gui/appimage.py":
+                allowed |= {"gi"}  # External Linux accessibility test driver only.
             if path.relative_to(ROOT).parts[0] == "gui" or path.is_relative_to(ROOT / "tests/gui"):
                 allowed |= {"PySide6", "leptron_gui"}
             for node in ast.walk(tree):

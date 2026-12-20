@@ -15,9 +15,14 @@ try:
 except ImportError as exc:
     sys.exit(f"The Leptron GUI requires PySide6 with Qt Widgets ({exc}). The CLI works independently.")
 
+from leptron_gui.management import PACKAGED
 from leptron_gui.window import Window
 
-app = QApplication(sys.argv[:1])
+# Read desktop colours without loading host Qt plugins or exporting a CLI override.
+qt_args = sys.argv[:1]
+if PACKAGED:
+    qt_args += ["-platformtheme", "xdgdesktopportal"]
+app = QApplication(qt_args)
 app.setApplicationName("Leptron")
 window = Window(str(args.cli.expanduser().absolute()))
 window.show()

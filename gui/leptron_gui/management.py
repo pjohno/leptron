@@ -12,6 +12,9 @@ from PySide6.QtWidgets import (
 
 from .client import Query
 
+PACKAGED = (os.path.isfile(os.path.join(os.path.dirname(sys.executable), "qt.conf"))
+            and os.path.isfile(os.path.join(os.path.dirname(__file__), "../../AppRun")))
+
 
 def label(text="", heading=False):
     widget = QLabel(text)
@@ -45,7 +48,7 @@ class Management(QWidget):
         self.version = label()
         self.version.setToolTip(cli)
         title.addWidget(self.version)
-        title.addWidget(label("Development GUI · source checkout"))
+        title.addWidget(label("Development GUI · AppImage" if PACKAGED else "Development GUI · source checkout"))
         header.addLayout(title, 1)
         outer.addLayout(header)
 
@@ -213,7 +216,7 @@ class Management(QWidget):
                 self.version.setText(f"CLI {target} · Managed installation")
                 self.previous.setText(data["previous_version"])
                 self.available.setText("Update installed." if op == "update" else "Rollback complete.")
-                self.report("Restart Leptron to use the active CLI. The source GUI code is unchanged.")
+                self.report("Restart Leptron to use the active CLI. The GUI code is unchanged.")
         else:
             plan = data["plan"]
             old = self.info["running_version"]
@@ -242,7 +245,7 @@ class Management(QWidget):
         box.setTextFormat(Qt.TextFormat.PlainText)
         box.setText(f"{action} the Leptron CLI from {old} to {target}?")
         kind = "Verified release" if authentication == "verified" else "Local development build"
-        box.setInformativeText(f"{kind}. You’ll need to restart the source GUI afterwards.")
+        box.setInformativeText(f"{kind}. You’ll need to restart the GUI afterwards.")
         accept = box.addButton(action, QMessageBox.ButtonRole.AcceptRole)
         box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Cancel))
         box.exec()
@@ -288,6 +291,6 @@ class Management(QWidget):
         for job in [*self.host.queries, self.job]:
             job.cache.remove()
         try:
-            os.execv(sys.executable, [sys.executable, *sys.argv])
+            os.execv(sys.executable, [sys.executable, *(sys.orig_argv[1:] if PACKAGED else sys.argv)])
         except OSError as exc:
-            self.report("Could not restart. Close and relaunch the source GUI.", str(exc))
+            self.report("Could not restart. Close and relaunch the GUI.", str(exc))

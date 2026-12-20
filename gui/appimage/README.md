@@ -1,0 +1,136 @@
+# Experimental x86_64 GUI AppImage
+
+For internal qualification only. Keep using the independent CLI installer.
+The image carries neither the CLI nor a Lepton Runtime. The existing
+[source and private venv workflow](../README.md) remains available.
+
+## Build from the standalone repository root
+
+Use Python 3.11+ with HTTPS trust roots, tar/gzip and ZIP support, and
+mksquashfs with Zstandard. The reference build used Fedora 44 x86_64,
+Python 3.14.11, squashfs-tools 4.6.1 and libzstd 1.6.0. Use these versions
+for byte comparisons. No pip install, compiler, Qt SDK, root or FUSE needed.
+
+```sh
+mkdir -p dist
+cache=$(mktemp -d)
+python3 gui/appimage/build.py --cache "$cache" dist/Leptron.AppImage
+python3 gui/appimage/build.py --offline --cache "$cache" "$cache/repeat"
+cmp dist/Leptron.AppImage "$cache/repeat"
+sha256sum dist/Leptron.AppImage
+```
+
+Use new output names. Retain the verified cache alongside the source revision.
+Each entry in inputs.sha256 pins a URL and digest, including notices.
+The upstream continuous runtime URL can change. A mismatch stops the build.
+Recover the matching cached file or review and requalify a new pin. Never
+substitute the latest checksum automatically.
+
+The builder copies an allowlist from stripped standalone CPython, Essentials
+and Shiboken archives. This keeps Python imports, Qt plugins and linked
+libraries explicit and avoids a freezer hook or second unpacking stage.
+Only Core, Gui and Widgets have Python bindings. Qt DBus, WaylandClient,
+XcbQpa, Svg, ICU and selected platform, portal, decoration, EGL and SVG
+plugins support those bindings. No pip, Qt Designer, QML or WebEngine.
+Recheck imports, plugin loading and licences on every dependency change.
+SquashFS uses fixed timestamps, ownership, modes and compression parameters.
+The Type 2 runtime executes AppRun directly. The embedded desktop file is
+metadata only. No desktop menu entry is installed.
+
+## Run
+
+On a glibc 2.34+ x86_64 desktop, use an executable filesystem. The host
+supplies /bin/sh, fonts, D-Bus, desktop portal for colour preferences,
+GPU drivers, GL/EGL, libstdc++, glib, fontconfig, FreeType, xkbcommon,
+Wayland client/cursor or X11/XCB libraries including xcb-cursor. These
+are system dependencies. Check extracted platform plugins with ldd if
+startup fails. XCB is a fallback and requires separate desktop validation.
+The GUI needs no system Python or Qt. The independently installed CLI
+still needs its usual host Python and tools.
+
+```sh
+chmod +x ./Leptron.AppImage
+./Leptron.AppImage
+```
+
+Use the default trusted ~/.local/bin/leptron link. An explicit --cli path
+is supported for development. The private interpreter starts with -I -S -B.
+qt.conf and relative library paths locate bundled plugins and libraries.
+The GUI reads the portal palette through a Qt argument. It never prepends
+the mount to PATH or LD_LIBRARY_PATH. Boot removes AppImage variables
+and inherited Python and Qt plugin overrides. The existing QProcess adapter
+retains the desktop session and XDG paths except for its temporary discovery
+cache. Restart execs the same interpreter with its original invocation,
+including boot.py, flags and GUI arguments. The mount lasts across exec.
+
+Normal launch needs access to /dev/fuse and a working mount helper.
+On a machine where mounting is disabled, use a new private executable
+directory and the [AppImage extraction fallback](https://docs.appimage.org/user-guide/troubleshooting/fuse.html).
+
+```sh
+image=$PWD/Leptron.AppImage
+work=$(mktemp -d "$HOME/leptron-test.XXXXXXXX")
+(cd "$work" && "$image" --appimage-extract)
+"$work/squashfs-root/AppRun"
+```
+
+Allow about 114 MB for extracted files plus filesystem overhead. Keep the
+tree until the GUI closes. No SteamOS package or permission changes needed.
+
+## Qualification
+
+Copy one verified image to each host and compare SHA-256. Use a trusted
+[portable signed fixture](../../docs/cli.md) prepared on a build host.
+Never run fixture installers against a real home. From the repository root
+in the graphical session, with bundle and image set to absolute paths, run
+
+```sh
+python3 -I tests/gui/qualify.py --manual-image "$bundle" "$image"
+```
+
+This creates a disposable CLI installation and loopback release service.
+Check 1.0.0, an empty inventory, working Refresh, palette, icon, text and
+fit. Check for updates, cancel a preview, then confirm a fresh 1.1.0 plan.
+Try closing during execution and switch tabs. Check that installation
+continues and management stays locked. Restart, check 1.1.0, preview and
+confirm rollback, restart and verify 1.0.0. Close normally. Repeat with
+the extracted AppRun. Separately open the image without a fixture for a
+read-only inventory check. Avoid management actions on live installations.
+
+Automated qualification uses host Python, PyGObject, AT-SPI 2, a working
+accessibility bus and readable same-user /proc. These are test tools.
+Use an active Wayland session or a dedicated headless Weston socket.
+The driver checks GUI accessibility, mapped libraries, native CLI environment,
+confirmation, blocked closure and both exec transitions. Only run it with
+trusted inputs. Leave Python assertions enabled.
+
+```sh
+python3 -I tests/gui/appimage.py "$bundle" "$image"
+python3 -I tests/gui/appimage.py "$bundle" "$work/squashfs-root/AppRun"
+python3 -I tests/gui/appimage.py --measure --source "$bundle" /usr/bin/python3 gui/leptron-gui
+python3 -I tests/gui/appimage.py --measure "$bundle" "$image"
+python3 -I tests/gui/test_frontend.py
+python3 tests/run-tests.py
+```
+
+For the source comparison and Qt tests use the source environment's
+interpreter where needed. On Deck keep it separate from every image run.
+Repeat the paired measurements three times. Times start before process
+creation and end at accessibility registration and managed status with
+Refresh available. RSS and PSS come from the GUI's smaps_rollup one second
+later. Excludes helper processes and kernel cache. Run the standalone suite
+on a build machine with the documented musl toolchain.
+
+## Redistribution review
+
+See [NOTICES.md](NOTICES.md) and the extracted licences. Keep this internal.
+Before distribution, inventory the exact linked dependencies of the
+standalone Python build and Qt binaries, retain PSF, Unicode and all
+third-party notices, verify each plugin's licence and supply the matching
+Qt, PySide and Shiboken sources, patches and build instructions under the
+[LGPL terms](https://www.qt.io/development/open-source-lgpl-obligations).
+Preserve replacement and debugging rights and test modified-library loading.
+The runtime's MIT notice also lists statically linked musl, libfuse,
+squashfuse, zstd and zlib. Obtain exact notices, corresponding sources and
+relinkable materials as required, especially for LGPL libfuse. Upstream
+links and wheel metadata alone do not discharge these obligations.

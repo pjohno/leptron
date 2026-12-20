@@ -1,0 +1,6 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Leptron contributors
+set -eu
+root=${APPDIR:-$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)}
+exec "$root/python/bin/python3.13" -I -S -B "$root/boot.py" "$@"

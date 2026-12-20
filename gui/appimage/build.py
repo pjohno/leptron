@@ -1,0 +1,144 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 The Leptron contributors
+"""Build a frontend-only Type 2 AppImage using hash-locked binary inputs."""
+import argparse
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import urllib.request
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+PY = "python/lib/python3.13"
+QT = "PySide6/Qt"
+PLUGINS = (
+    "platforms/libqwayland", "platforms/libqxcb",
+    "platformthemes/libqxdgdesktopportal",
+    "wayland-decoration-client/libadwaita", "wayland-decoration-client/libbradient",
+    "wayland-shell-integration/libxdg-shell", "wayland-graphics-integration-client/libqt-plugin-wayland-egl",
+    "iconengines/libqsvgicon", "imageformats/libqsvg",
+)
+LIBS = ("Core", "Gui", "Widgets", "DBus", "Svg", "XcbQpa", "WaylandClient")
+
+
+def fetch(cache, offline):
+    cache.mkdir(parents=True, exist_ok=True)
+    for line in (HERE / "inputs.sha256").read_text().splitlines():
+        digest, url = line.split()
+        name = url.rsplit("/", 1)[-1]
+        path = cache / ("icu-LICENSE" if "unicode-org" in url else name)
+        if not path.exists() and not offline:
+            print("Fetching", path.name, flush=True)
+            with urllib.request.urlopen(url, timeout=90) as stream, tempfile.NamedTemporaryFile(dir=cache) as tmp:
+                shutil.copyfileobj(stream, tmp)
+                tmp.flush()
+                tmp.seek(0)
+                if hashlib.file_digest(tmp, "sha256").hexdigest() != digest:
+                    raise SystemExit(f"Changed upstream input: {url}")
+                shutil.copyfile(tmp.name, path)
+        if not path.is_file() or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+            raise SystemExit(f"Missing or incorrect input: {path}")
+        yield path
+
+
+def include_python(name):
+    if name in ("python/bin/python3.13", PY + "/LICENSE.txt"):
+        return True
+    if not name.startswith(PY + "/"):
+        return False
+    relative = name[len(PY) + 1:]
+    if relative.startswith("lib-dynload/"):
+        return Path(name).name.split(".")[0] in {
+            "_bisect", "_bz2", "_json", "_lzma", "_opcode", "_random", "_struct",
+            "binascii", "math", "unicodedata", "zlib",
+        }
+    # Imports traced with -v plus codec, exception and lazy import support.
+    modules = """
+        __future__ _colorize _compression _opcode_metadata _weakrefset _collections_abc
+        abc argparse ast base64 bisect bz2 codecs contextlib copy copyreg dataclasses dis
+        enum fnmatch functools genericpath gettext glob inspect io keyword linecache locale
+        lzma opcode operator os pkgutil posixpath random reprlib runpy shutil stat string
+        struct tempfile textwrap threading token tokenize traceback types typing warnings weakref
+    """
+    return relative in {name + ".py" for name in modules.split()} or (
+        name.endswith(".py") and relative.split("/")[0] in {
+            "collections", "encodings", "importlib", "json", "logging", "pathlib", "re", "zipfile"
+        })
+
+
+def populate(app, files):
+    def put(name, data):
+        target = app / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+    for path in files:
+        if path.name.endswith(".tar.gz"):
+            with tarfile.open(path) as archive:
+                for entry in archive:
+                    if entry.isfile() and include_python(entry.name):
+                        put(entry.name, archive.extractfile(entry).read())
+        elif path.suffix == ".whl":
+            with zipfile.ZipFile(path) as wheel:
+                for name in wheel.namelist():
+                    if (name in ("PySide6/support/__init__.py", "PySide6/support/deprecated.py",
+                                 "shiboken6/Shiboken.abi3.so", "shiboken6/libshiboken6.abi3.so.6.11",
+                                 "PySide6/libpyside6.abi3.so.6.11")
+                            or (name.count("/") == 1 and name.endswith(".py"))
+                            or name in [f"PySide6/Qt{mod}.abi3.so" for mod in LIBS[:3]]
+                            or name in [f"{QT}/lib/libQt6{lib}.so.6" for lib in LIBS]
+                            or name.startswith(QT + "/lib/libicu") and name.endswith(".so.73")
+                            or name in [f"{QT}/plugins/{plugin}.so" for plugin in PLUGINS]):
+                        put("bindings/" + name, wheel.read(name))
+                    elif name.endswith(".dist-info/METADATA"):
+                        put("licenses/" + name, wheel.read(name))
+        elif path.name != "runtime-x86_64":
+            put("licenses/" + path.name, path.read_bytes())
+    for rel in ("python/bin/python3.13", "bindings/shiboken6/Shiboken.abi3.so",
+                *(f"bindings/{QT}/lib/libQt6{lib}.so.6" for lib in LIBS),
+                *(f"bindings/{QT}/plugins/{plugin}.so" for plugin in PLUGINS)):
+        if not (app / rel).is_file():
+            raise SystemExit("Missing bundle input: " + rel)
+    put("python/bin/qt.conf", b"[Paths]\nPrefix=../../bindings/PySide6/Qt\nPlugins=plugins\n")
+    for name in ("AppRun", "boot.py", "leptron.desktop", "inputs.sha256", "NOTICES.md"):
+        put(name, (HERE / name).read_bytes())
+    for path in [ROOT / "LICENSE", ROOT / "gui/leptron-gui", *(ROOT / "gui/leptron_gui").glob("*.py"),
+                 *(ROOT / "extra/artwork").glob("leptron-icon-*.svg")]:
+        put(path.relative_to(ROOT), path.read_bytes())
+    (app / "leptron.svg").symlink_to("extra/artwork/leptron-icon-light.svg")
+    (app / ".DirIcon").symlink_to("leptron.svg")
+    for path in [app, *app.rglob("*")]:
+        if not path.is_symlink():
+            path.chmod(0o755 if path.is_dir() or path.name in ("python3.13", "AppRun") else 0o644)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--cache", type=Path, required=True)
+    parser.add_argument("--offline", action="store_true")
+    args = parser.parse_args()
+    files = list(fetch(args.cache, args.offline))
+    with tempfile.TemporaryDirectory() as tmp:
+        app = Path(tmp) / "AppDir"
+        populate(app, files)
+        image = Path(tmp) / "image"
+        env = dict(os.environ)
+        env.pop("SOURCE_DATE_EPOCH", None)
+        subprocess.run(["mksquashfs", app, image, "-noappend",
+                        "-all-root", "-no-xattrs", "-mkfs-time", "0", "-all-time", "0", "-reproducible",
+                        "-comp", "zstd", "-Xcompression-level", "19", "-b", "512K", "-processors", "4", "-no-progress"], check=True, env=env)
+        with args.output.open("xb") as out, image.open("rb") as src:
+            out.write((args.cache / "runtime-x86_64").read_bytes())
+            shutil.copyfileobj(src, out)
+        args.output.chmod(0o755)
+        print(hashlib.sha256(args.output.read_bytes()).hexdigest(), args.output)
+
+
+if __name__ == "__main__":
+    main()

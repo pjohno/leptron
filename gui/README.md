@@ -1,5 +1,7 @@
 # Leptron development GUI
 
+See the [experimental AppImage build and test procedure](appimage/README.md).
+
 From a standalone checkout with PySide6 Qt Widgets available to Python, run
 
 ```sh

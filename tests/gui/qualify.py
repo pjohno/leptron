@@ -104,7 +104,7 @@ def drive(work):
     sys.exit(app.exec())
 
 
-def qualify(bundle, work=None):
+def qualify(bundle, work=None, image=None):
     spec = importlib.util.spec_from_file_location("fixture", bundle / "qualify.py")
     fixture = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fixture)
@@ -116,6 +116,13 @@ def qualify(bundle, work=None):
                 "DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR",
                 "QT_QPA_PLATFORM", "LANG", "XDG_CURRENT_DESKTOP", "QT_SCALE_FACTOR")}
             env.update(self.env)
+            if image:
+                for key in ("DBUS_SESSION_BUS_ADDRESS", "XDG_SESSION_TYPE", "QT_LINUX_ACCESSIBILITY_ALWAYS_ON"):
+                    if key in os.environ:
+                        env[key] = os.environ[key]
+                env.pop("TMPDIR")
+                subprocess.run([str(image)], env=env, check=True)
+                return
             if work is None:
                 subprocess.run([sys.executable, str(ROOT / "gui/leptron-gui"), "--cli", str(self.cli)],
                                env=env, check=True)
@@ -132,6 +139,8 @@ def qualify(bundle, work=None):
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "--manual-image":
+        qualify(Path(sys.argv[2]).resolve(), image=Path(sys.argv[3]).resolve())
     if len(sys.argv) != 3:
         sys.exit("Usage: python3 -I tests/gui/qualify.py TRUSTED_BUNDLE NEW_SCREENSHOT_DIRECTORY")
     if sys.argv[1] == "--manual":
