@@ -8,6 +8,7 @@ in three versions, and each test gets its own empty HOME.
 """
 import contextlib
 import fcntl
+import hashlib
 import importlib.util
 import io
 import json
@@ -986,19 +987,73 @@ class TrustedInstaller(Installer):
         self.assertEqual(result["state"], "restored")
         self.assertEqual(self.installed_version(), V1)
 
-    def feed(self, *versions):
+    def with_launcher(self, version, line=None):
+        """A copy of the signed release whose checksum file also lists a (synthetic) Launcher."""
+        folder = self.work / f"launcher-{version}"
+        folder.mkdir(exist_ok=True)
+        names = self_releases.asset_names(version)
+        for kind in ("archive", "installer"):
+            shutil.copy(self.signed / names[kind], folder / names[kind])
+        (folder / names["launcher"]).write_bytes(b"synthetic Leptron Launcher " + version.encode())
+        line = line or "{}  {}\n".format(hashlib.sha256((folder / names["launcher"]).read_bytes()).hexdigest(),
+                                          names["launcher"])
+        data = (self.signed / names["manifest"]).read_bytes() + line.encode()
+        (folder / names["manifest"]).write_bytes(data)
+        key = self.keys[0] if version == V3 else self.keys[1]
+        (folder / names["signature"]).write_bytes(subprocess.check_output(
+            ["ssh-keygen", "-Y", "sign", "-q", "-n", "leptron-release", "-f", str(key)], input=data))
+        return folder
+
+    def test_signed_launcher_checksum_is_recorded_and_rechecked(self):
+        self.enrol()
+        folder = self.with_launcher(V2)
+        self.install(dist=folder, version=V2)
+        record = json.loads((self.data / "versions" / V2 / "INSTALL-RECORD.json").read_text())
+        self.assertEqual(record["launcher_sha256"], hashlib.sha256(
+            (folder / self_releases.launcher_name(V2)).read_bytes()).hexdigest())
+        # Rollback in both directions re-verifies each retained signature.
+        self.install("--rollback", script=self.data / "current/install.sh")
+        self.assertEqual(self.installed_version(), V1)
+        self.install("--rollback", script=self.data / "current/install.sh")
+        self.assertEqual(self.installed_version(), V2)
+        # Any other addition to the signed checksums is refused, even when signed.
+        self.reset_home()
+        self.enrol()
+        for line in ("{}  Leptron-Launcher-{}-x86_64.AppImage\n".format("0" * 64, V3),
+                     "{}  other-file\n".format("0" * 64),
+                     "{}  Leptron-Launcher-{}-x86_64.AppImage".format("0" * 64, V2)):
+            bad = self.with_launcher(V2, line)
+            self.install(dist=bad, version=V2, check=3)
+            self.assertEqual(self.installed_version(), V1)
+
+    def test_self_update_with_launcher_in_the_release(self):
+        self.enrol()
+        self.signed_launcher = self.with_launcher("0.1.0")
+        feed = self.feed("0.1.0", dist=self.signed_launcher)
+        preview = self.change(feed, "update", "--dry-run")
+        listed = [a for a in preview["plan"]["selection"]["assets"]]
+        self.assertIn(self_releases.launcher_name("0.1.0"), listed)
+        result = self.change(feed, "update", "--yes", "--expect", preview["digest"])
+        self.assertEqual(result["installer"]["state"], "installed")
+        self.assertEqual(self.installed_version(), "0.1.0")
+        downloaded = [c.args[0].split("/")[-1] for c in feed._open.call_args_list]
+        self.assertNotIn(self_releases.launcher_name("0.1.0"), downloaded)
+
+    def feed(self, *versions, dist=None):
         """Serve exact locally built signed files through the normal transport seam."""
+        dist = dist or self.signed
         items = []
         for index, version in enumerate(versions, 1):
             url = f"https://github.com/pjohno/leptron/releases/download/v{version}/"
-            assets = [{"name": name, "id": i, "state": "uploaded", "size": (self.signed / name).stat().st_size,
+            assets = [{"name": name, "id": i, "state": "uploaded", "size": (dist / name).stat().st_size,
                        "browser_download_url": url + name}
-                      for i, name in enumerate(self_releases.asset_names(version).values(), 1)]
+                      for i, name in enumerate(self_releases.asset_names(version).values(), 1)
+                      if (dist / name).exists()]
             items.append(dict(id=index, tag_name="v" + version, published_at="2026-12-19T12:00:00Z",
                               draft=False, prerelease="-" in version, assets=assets))
         transport = mock.Mock(spec_set=["get_json", "_open"])
         transport.get_json.return_value = items, None
-        transport._open.side_effect = lambda url, accept: (self.signed / url.split("/")[-1]).open("rb")
+        transport._open.side_effect = lambda url, accept: (dist / url.split("/")[-1]).open("rb")
         return transport
 
     def change(self, transport, *args, code=0):

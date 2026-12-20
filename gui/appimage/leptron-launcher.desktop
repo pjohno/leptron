@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Leptron Launcher
+Comment=Manage and launch Android apps with Lepton
+Exec=leptron-launcher
+Icon=leptron-launcher
+Categories=Utility;
+Terminal=false
+StartupWMClass=leptron-launcher
+X-AppImage-Version=@VERSION@

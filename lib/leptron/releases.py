@@ -242,8 +242,8 @@ def sha256_file(path):
     return digest.hexdigest()
 
 
-def parse_manifest(text, names):
-    """{name: sha256}; the manifest must list exactly the archive and installer."""
+def parse_manifest(text, names, optional=()):
+    """{name: sha256}; the manifest must list exactly the archive and installer, plus any of optional."""
     sums = {}
     for line in text.splitlines():
         if not line.strip():
@@ -252,7 +252,8 @@ def parse_manifest(text, names):
         if not match or match.group(2) in sums:
             raise ReleaseError("manifest", "The release's checksum file is malformed.")
         sums[match.group(2)] = match.group(1)
-    if set(sums) != {names["archive"], names["installer"]}:
+    required = {names["archive"], names["installer"]}
+    if not required <= set(sums) <= required | set(optional):
         raise ReleaseError("manifest", "The release's checksum file does not list exactly the archive and "
                            "the installer.")
     return sums

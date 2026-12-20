@@ -1,8 +1,14 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Leptron contributors
-"""Build a frontend-only Type 2 AppImage using hash-locked binary inputs."""
+"""Build Leptron Launcher, a Type 2 AppImage using hash-locked binary inputs.
+
+scripts/build-dist.py --launcher calls build() with the exact CLI distribution it
+has just built, which the image carries in cli/ for its first-run installation.
+Run directly, it builds a development image without an embedded CLI.
+"""
 import argparse
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -71,7 +77,7 @@ def include_python(name):
         })
 
 
-def populate(app, files):
+def populate(app, files, version=None, embedded=()):
     def put(name, data):
         target = app / name
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -105,16 +111,51 @@ def populate(app, files):
         if not (app / rel).is_file():
             raise SystemExit("Missing bundle input: " + rel)
     put("python/bin/qt.conf", b"[Paths]\nPrefix=../../bindings/PySide6/Qt\nPlugins=plugins\n")
-    for name in ("AppRun", "boot.py", "leptron.desktop", "inputs.sha256", "NOTICES.md"):
+    for name in ("AppRun", "boot.py", "inputs.sha256", "NOTICES.md"):
         put(name, (HERE / name).read_bytes())
+    desktop = (HERE / "leptron-launcher.desktop").read_text()
+    metainfo = (HERE / "leptron-launcher.appdata.xml").read_text()
+    if version:
+        desktop, metainfo = (text.replace("@VERSION@", version) for text in (desktop, metainfo))
+    else:
+        desktop = desktop.replace("X-AppImage-Version=@VERSION@\n", "")
+        metainfo = metainfo.replace('  <releases>\n    <release version="@VERSION@"/>\n  </releases>\n', "")
+    put("leptron-launcher.desktop", desktop.encode())
+    put("usr/share/metainfo/leptron-launcher.appdata.xml", metainfo.encode())
+    if embedded:
+        # The exact CLI release files, installed only by the normal installer on request.
+        for name, data in embedded:
+            put("cli/" + name, data)
+        put("cli/release.json", json.dumps({"format": 1, "version": version,
+                                            "files": sorted(name for name, _ in embedded)},
+                                           sort_keys=True).encode() + b"\n")
     for path in [ROOT / "LICENSE", ROOT / "gui/leptron-gui", *(ROOT / "gui/leptron_gui").glob("*.py"),
                  *(ROOT / "extra/artwork").glob("leptron-icon-*.svg")]:
         put(path.relative_to(ROOT), path.read_bytes())
-    (app / "leptron.svg").symlink_to("extra/artwork/leptron-icon-light.svg")
-    (app / ".DirIcon").symlink_to("leptron.svg")
+    (app / "leptron-launcher.svg").symlink_to("extra/artwork/leptron-icon-light.svg")
+    (app / ".DirIcon").symlink_to("leptron-launcher.svg")
     for path in [app, *app.rglob("*")]:
         if not path.is_symlink():
             path.chmod(0o755 if path.is_dir() or path.name in ("python3.13", "AppRun") else 0o644)
+
+
+def build(output, cache, offline=False, version=None, embedded=()):
+    """Write the image to output (which must not exist) and return its sha256."""
+    files = list(fetch(cache, offline))
+    with tempfile.TemporaryDirectory() as tmp:
+        app = Path(tmp) / "AppDir"
+        populate(app, files, version, embedded)
+        image = Path(tmp) / "image"
+        env = dict(os.environ)
+        env.pop("SOURCE_DATE_EPOCH", None)
+        subprocess.run(["mksquashfs", app, image, "-noappend",
+                        "-all-root", "-no-xattrs", "-mkfs-time", "0", "-all-time", "0", "-reproducible",
+                        "-comp", "zstd", "-Xcompression-level", "19", "-b", "512K", "-processors", "4", "-no-progress"], check=True, env=env)
+        with output.open("xb") as out, image.open("rb") as src:
+            out.write((cache / "runtime-x86_64").read_bytes())
+            shutil.copyfileobj(src, out)
+        output.chmod(0o755)
+    return hashlib.sha256(output.read_bytes()).hexdigest()
 
 
 def main():
@@ -123,21 +164,7 @@ def main():
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--offline", action="store_true")
     args = parser.parse_args()
-    files = list(fetch(args.cache, args.offline))
-    with tempfile.TemporaryDirectory() as tmp:
-        app = Path(tmp) / "AppDir"
-        populate(app, files)
-        image = Path(tmp) / "image"
-        env = dict(os.environ)
-        env.pop("SOURCE_DATE_EPOCH", None)
-        subprocess.run(["mksquashfs", app, image, "-noappend",
-                        "-all-root", "-no-xattrs", "-mkfs-time", "0", "-all-time", "0", "-reproducible",
-                        "-comp", "zstd", "-Xcompression-level", "19", "-b", "512K", "-processors", "4", "-no-progress"], check=True, env=env)
-        with args.output.open("xb") as out, image.open("rb") as src:
-            out.write((args.cache / "runtime-x86_64").read_bytes())
-            shutil.copyfileobj(src, out)
-        args.output.chmod(0o755)
-        print(hashlib.sha256(args.output.read_bytes()).hexdigest(), args.output)
+    print(build(args.output, args.cache, args.offline), args.output)
 
 
 if __name__ == "__main__":

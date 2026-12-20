@@ -65,7 +65,7 @@ class Authentication(HomeTestCase):
 
     def sign_files(self, key=None):
         data = "".join(hashlib.sha256(self.files[k]).hexdigest() + "  " + self.names[k] + "\n"
-                       for k in ("archive", "installer")).encode()
+                       for k in ("archive", "installer", "launcher") if k in self.files).encode()
         self.files.update(manifest=data, signature=self.sign(key or self.first, data))
 
     def release(self):
@@ -100,6 +100,33 @@ class Authentication(HomeTestCase):
             with self.assertRaises(releases.ReleaseError):
                 result.recheck()
         self.assertFalse(result.directory.exists())
+
+    def test_launcher_is_checksummed_but_never_downloaded(self):
+        self.files["launcher"] = b"Leptron Launcher image"
+        self.sign_files()
+        with auth.stage(self.release(), self) as result:
+            self.assertEqual(self.requests, ["manifest", "signature", "archive", "installer"])
+            self.assertEqual(result.launcher_sha256, hashlib.sha256(self.files["launcher"]).hexdigest())
+            self.assertEqual(len(self.files["manifest"].splitlines()), 3)
+            result.recheck()
+        self.assertFalse(result.directory.exists())
+
+    def test_launcher_asset_and_checksum_must_agree(self):
+        # Listed but not signed.
+        self.files["launcher"] = b"Leptron Launcher image"
+        self.refuse("manifest")
+        # Signed but not listed.
+        self.sign_files()
+        release = self.release()
+        release["assets"] = [a for a in release["assets"] if a["name"] != self.names["launcher"]]
+        self.refuse("manifest", release)
+        # Only canonical order, and nothing else may be added.
+        lines = self.files["manifest"].splitlines(keepends=True)
+        for data in (lines[2] + lines[0] + lines[1], b"".join(lines) + lines[2],
+                     b"".join(lines[:2]) + lines[2].replace(b"Leptron-Launcher", b"Other-Launcher")):
+            self.files["manifest"] = data
+            self.files["signature"] = self.sign(self.first, data)
+            self.refuse("manifest")
 
     def test_wrong_namespace_and_missing_signature(self):
         self.files["signature"] = self.sign(self.first, self.files["manifest"], "lepton-release")
@@ -266,7 +293,8 @@ class Authentication(HomeTestCase):
                 contextlib.redirect_stdout(io.StringIO()):
             with mock.patch("sys.argv", args + ["--signing-key", str(self.first)]):
                 builder.main()
-            self.files = {k: (out / name).read_bytes() for k, name in self.names.items()}
+            self.assertFalse((out / self.names["launcher"]).exists())
+            self.files = {k: (out / name).read_bytes() for k, name in self.names.items() if k != "launcher"}
             with auth.stage(self.release(), self) as result:
                 self.assertEqual(result.version, self.version)
             with mock.patch("sys.argv", args + ["--signing-key", str(self.second)]), self.assertRaises(releases.ReleaseError):
@@ -274,3 +302,47 @@ class Authentication(HomeTestCase):
             with mock.patch("sys.argv", args):
                 builder.main()
             self.assertFalse((out / self.names["signature"]).exists())
+
+    def test_builder_launcher_carries_its_own_signed_cli(self):
+        spec = importlib.util.spec_from_file_location("build_dist_launcher", ROOT / "scripts/build-dist.py")
+        builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(builder)
+        source = self.work / "source"
+        for path in ("lib/leptron/installer.py", "scripts/install-preamble.sh"):
+            (source / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / path, source / path)
+        (source / "keys").mkdir()
+        shutil.copy(self.bundle, source / trust.KEY_FILE)
+        out, cache = self.work / "out", self.work / "cache"
+        seen = {}
+
+        def image(path, args, version, embedded):
+            seen.update(embedded)
+            path.write_bytes(b"image with " + b"".join(sorted(name.encode() for name in seen)))
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+
+        args = ["build-dist.py", "--out", str(out), "--version", self.version, "--launcher",
+                "--appimage-cache", str(cache), "--signing-key", str(self.first)]
+        with mock.patch.object(builder, "ROOT", source), mock.patch.object(builder, "extractor_files", return_value=[]), \
+                mock.patch.object(builder, "launcher_image", side_effect=image), \
+                contextlib.redirect_stdout(io.StringIO()), mock.patch("sys.argv", args):
+            builder.main()
+        self.files = {k: (out / name).read_bytes() for k, name in self.names.items()}
+        # The image carries the CLI's own two-line checksums and a signature over exactly those.
+        self.assertEqual(set(seen), {self.names[k] for k in ("archive", "installer", "manifest", "signature")})
+        inner = seen[self.names["manifest"]]
+        self.assertEqual(inner, b"".join(self.files["manifest"].splitlines(keepends=True)[:2]))
+        trust.verify(inner, seen[self.names["signature"]], trust.bundled_keys(source), trust.RELEASE_NAMESPACE)
+        self.assertEqual(seen[self.names["archive"]], self.files["archive"])
+        # The release lists and signs all three payloads, and the CLI accepts it.
+        self.assertEqual(len(self.files["manifest"].splitlines()), 3)
+        with auth.stage(self.release(), self) as result:
+            self.assertEqual(result.launcher_sha256, hashlib.sha256(self.files["launcher"]).hexdigest())
+            self.assertNotIn("launcher", self.requests)
+        # A CLI-only rebuild removes the stale image and signature.
+        with mock.patch.object(builder, "ROOT", source), mock.patch.object(builder, "extractor_files", return_value=[]), \
+                contextlib.redirect_stdout(io.StringIO()), mock.patch("sys.argv", args[:5]):
+            builder.main()
+        self.assertFalse((out / self.names["launcher"]).exists())
+        self.assertFalse((out / self.names["signature"]).exists())
+        self.assertEqual(len((out / self.names["manifest"]).read_bytes().splitlines()), 2)

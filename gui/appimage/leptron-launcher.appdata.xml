@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT -->
+<component type="desktop-application">
+  <id>leptron-launcher</id>
+  <name>Leptron Launcher</name>
+  <summary>Manage and launch Android apps with Lepton</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <description>
+    <p>Leptron Launcher is the desktop interface for Leptron. It installs the matching Leptron
+      command-line tool on first run, then manages an Android Library, Lepton Runtimes, App
+      Profiles and shortcuts through that tool.</p>
+  </description>
+  <launchable type="desktop-id">leptron-launcher.desktop</launchable>
+  <url type="homepage">https://github.com/pjohno/leptron</url>
+  <releases>
+    <release version="@VERSION@"/>
+  </releases>
+  <content_rating type="oars-1.1"/>
+</component>

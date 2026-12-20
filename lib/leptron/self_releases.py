@@ -79,7 +79,17 @@ def asset_names(version):
         raise ReleaseError("version", "Invalid Leptron release version.")
     base = "leptron-" + version
     return {"archive": base + ".tar.gz", "installer": base + ".install.sh",
-            "manifest": base + ".tar.gz.sha256", "signature": base + ".tar.gz.sha256.sig"}
+            "manifest": base + ".tar.gz.sha256", "signature": base + ".tar.gz.sha256.sig",
+            "launcher": launcher_name(version)}
+
+
+def launcher_name(version):
+    """Leptron Launcher's AppImage, published beside the CLI and listed in its signed checksums."""
+    return f"Leptron-Launcher-{version}-x86_64.AppImage"
+
+
+# The CLI never downloads the Launcher. A release lists it, and its signed checksum, together or not at all.
+OPTIONAL = ("launcher",)
 
 
 def candidate(item):
@@ -101,7 +111,9 @@ def candidate(item):
     except ValueError:
         raise malformed(f"{tag} has an invalid publication date.") from None
 
-    expected = set(asset_names(tag[1:]).values())
+    names = asset_names(tag[1:])
+    expected = {name for kind, name in names.items() if kind not in OPTIONAL}
+    allowed = set(names.values())
     assets = item.get("assets")
     if not isinstance(assets, list):
         raise malformed(f"{tag} has no asset list.")
@@ -110,7 +122,7 @@ def candidate(item):
         if not isinstance(asset, dict) or not isinstance(asset.get("name"), str):
             raise malformed(f"{tag} has a malformed asset.")
         name = asset["name"]
-        if name in seen or name not in expected:
+        if name in seen or name not in allowed:
             raise malformed(f"{tag} has duplicate or unexpected assets.")
         if (asset.get("state") != "uploaded" or type(asset.get("size")) is not int
                 or asset["size"] <= 0):
@@ -119,7 +131,7 @@ def candidate(item):
         if asset.get("browser_download_url") != expected_url:
             raise malformed(f"{tag} has an unexpected asset location.")
         seen.add(name)
-    if seen != expected:
+    if not expected <= seen:
         raise malformed(f"{tag} is missing required assets: {', '.join(sorted(expected - seen))}.")
     return version
 

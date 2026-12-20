@@ -14,7 +14,9 @@ LIMITS = {"manifest": releases.MANIFEST_LIMIT, "signature": releases.SIGNATURE_L
 
 
 def manifest_bytes(names, sums):
-    return "".join(f"{sums[names[k]]}  {names[k]}\n" for k in ("archive", "installer")).encode("ascii")
+    """Canonical order: archive, installer, then the Launcher when the release has one."""
+    kinds = ("archive", "installer", "launcher") if names["launcher"] in sums else ("archive", "installer")
+    return "".join(f"{sums[names[k]]}  {names[k]}\n" for k in kinds).encode("ascii")
 
 
 def authenticate_manifest(data, signature, names, policy):
@@ -22,11 +24,11 @@ def authenticate_manifest(data, signature, names, policy):
         raise ReleaseError("manifest", "Oversized Leptron manifest.")
     self_trust.verify(data, signature, policy["keys"], self_trust.RELEASE_NAMESPACE)
     try:
-        sums = releases.parse_manifest(data.decode("ascii"), names)
+        sums = releases.parse_manifest(data.decode("ascii"), names, optional=(names["launcher"],))
     except UnicodeError:
         raise ReleaseError("manifest", "Expected an ASCII checksum manifest.") from None
     if manifest_bytes(names, sums) != data:
-        raise ReleaseError("manifest", "Expected exactly the archive and installer in canonical order.")
+        raise ReleaseError("manifest", "Expected the archive, installer and any Launcher in canonical order.")
     return sums
 
 
@@ -39,6 +41,7 @@ class Authenticated(releases.Verified):
         self.policy_digest = self_trust.digest(self_trust.encode(policy))
         self.generation = policy["generation"]
         self.manifest_digest = self_trust.digest(manifest)
+        self.launcher_sha256 = sums.get(names["launcher"])
 
     def recheck(self):
         policy = self_trust.load()
@@ -92,7 +95,10 @@ def stage(item, transport=None):
     version = candidate.tag[1:]
     names = self_releases.asset_names(version)
     assets = {a["name"]: dict(a) for a in item["assets"]}
+    launcher = names["launcher"] in assets
     for kind, name in names.items():
+        if kind == "launcher":
+            continue  # Listed and checksummed, never downloaded by the CLI.
         if assets[name]["size"] > LIMITS[kind]:
             raise ReleaseError("size", f"{name} exceeds the Leptron release size limit.")
     policy = self_trust.load()
@@ -106,6 +112,9 @@ def stage(item, transport=None):
             data = (folder / names["manifest"]).read_bytes()
             signature = (folder / names["signature"]).read_bytes()
             sums = authenticate_manifest(data, signature, names, policy)
+            if (names["launcher"] in sums) != launcher:
+                raise ReleaseError("manifest", "The release's assets and signed checksums disagree about "
+                                   "Leptron Launcher.")
             for kind in ("archive", "installer"):
                 name = names[kind]
                 _fetch(transport, assets[name], folder / name)

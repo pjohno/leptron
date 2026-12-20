@@ -54,7 +54,7 @@ def review(layout, staged, selection):
     if staged is None:
         return installer.review(layout, "rollback", None, None)
     plan = installer.review(layout, "update", staged.version, selection,
-                            staged.sums[staged.archive.name], staged.installer_sha256)
+                            staged.sums[staged.archive.name], staged.installer_sha256, staged.launcher_sha256)
     if (plan["installation"]["policy_sha256"] != staged.policy_digest
             or plan["manifest_sha256"] != staged.manifest_digest):
         raise ReleaseError("plan-changed", "The trust policy or signed release changed during review.")

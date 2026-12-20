@@ -1,7 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Leptron
-Exec=leptron-gui
-Icon=leptron
-Categories=Utility;
-Terminal=false

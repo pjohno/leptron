@@ -4,6 +4,12 @@
 """Build Leptron's distribution: leptron-VERSION.tar.gz, its .sha256 and
 leptron-VERSION.install.sh and optionally a detached OpenSSH .sha256.sig.
 
+With --launcher it also builds Leptron-Launcher-VERSION-x86_64.AppImage. The
+image carries the exact archive and installer built here, with their own
+two-line checksum file and signature, so its first-run installation is
+verified like a manual one. The release's checksum file then lists all
+three payloads (archive, installer, Launcher) and is signed last.
+
 The archive holds leptron-VERSION/ with the program (bin/, lib/) including a static native APK reader, its
 documents and MANIFEST.sha256. It is reproducible: entries are sorted,
 owned by 0:0 and dated SOURCE_DATE_EPOCH (default 2026-01-01).
@@ -11,6 +17,7 @@ owned by 0:0 and dated SOURCE_DATE_EPOCH (default 2026-01-01).
 import argparse
 import gzip
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -183,12 +190,29 @@ def sign(data, key):
     return signature
 
 
+def launcher_image(path, args, version, embedded):
+    """Build the AppImage beside the other outputs and return its sha256."""
+    spec = importlib.util.spec_from_file_location("leptron_appimage", ROOT / "gui/appimage/build.py")
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    try:
+        return builder.build(path, args.appimage_cache, args.offline, version, embedded)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", default=str(ROOT / "dist"), help="output folder (default: dist/)")
     parser.add_argument("--version", help="build as this version instead of VERSION's (for tests)")
     parser.add_argument("--signing-key", type=Path, help="sign the release with an external OpenSSH key")
+    parser.add_argument("--launcher", action="store_true", help="also build Leptron Launcher's AppImage")
+    parser.add_argument("--appimage-cache", type=Path, help="hash-checked AppImage inputs (with --launcher)")
+    parser.add_argument("--offline", action="store_true", help="use only the AppImage input cache")
     args = parser.parse_args()
+    if args.launcher != bool(args.appimage_cache):
+        parser.error("--launcher needs --appimage-cache DIR, and the cache is used only with --launcher")
     version = args.version or (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     names = self_releases.asset_names(version)
     if args.signing_key and args.signing_key.resolve().is_relative_to(ROOT):
@@ -201,17 +225,30 @@ def main():
     archive, script = out / names["archive"], out / names["installer"]
     manifest, signature = out / names["manifest"], out / names["signature"]
     script_data = installer(version, digest).encode("utf-8")
-    checksums = self_auth.manifest_bytes(names, {archive.name: digest,
-                                               script.name: hashlib.sha256(script_data).hexdigest()})
+    sums = {archive.name: digest, script.name: hashlib.sha256(script_data).hexdigest()}
+    checksums = self_auth.manifest_bytes(names, sums)
+    launcher = out / names["launcher"]
+    # A rebuild must never leave an older signature or Launcher beside new bytes.
+    for path in (signature, launcher):
+        if path.is_symlink():
+            parser.error(f"refusing to write through a link: {path}")
+        path.unlink(missing_ok=True)
+    if args.launcher:
+        inner = sign(checksums, args.signing_key) if args.signing_key else None
+        embedded = [(archive.name, data), (script.name, script_data), (manifest.name, checksums)]
+        if inner:
+            embedded.append((signature.name, inner))
+        sums[launcher.name] = launcher_image(launcher, args, version, embedded)
+        checksums = self_auth.manifest_bytes(names, sums)
     signed = sign(checksums, args.signing_key) if args.signing_key else None
-    # A rebuild must never leave an older signature beside new bytes.
-    signature.unlink(missing_ok=True)
     for path, content in ((archive, data), (script, script_data), (manifest, checksums)):
         if path.is_symlink():
             parser.error(f"refusing to write through a link: {path}")
         path.write_bytes(content)
     script.chmod(0o755)
     print("{}\n{}\n{}".format(archive, manifest, script))
+    if args.launcher:
+        print(launcher)
     if signed:
         signature.write_bytes(signed)
         print(signature)

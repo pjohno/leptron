@@ -4,20 +4,28 @@ Leptron installs for one user, needs Python 3.9 or newer on x86_64 Linux, and
 runs before any Lepton Runtime is installed. It installs no system packages and needs no
 root access.
 
-A signed release has four files. Local development builds omit the signature by default.
+A signed release has five files: the CLI's archive and installer, Leptron
+Launcher's AppImage, and one signed checksum file covering all three. Local
+development builds omit the signature by default, and a CLI-only build has no
+AppImage (its checksum file then lists only the archive and installer).
 
 | File | Purpose |
 |---|---|
 | `leptron-VERSION.tar.gz` | The program |
-| `leptron-VERSION.tar.gz.sha256` | SHA256 of the archive and installer, in that order |
 | `leptron-VERSION.install.sh` | The installer. It knows the archive's checksum and refuses any other archive |
-| `leptron-VERSION.tar.gz.sha256.sig` | Detached OpenSSH signature of the two-entry checksum manifest |
+| `Leptron-Launcher-VERSION-x86_64.AppImage` | Leptron Launcher, the desktop interface, with this exact archive and installer inside |
+| `leptron-VERSION.tar.gz.sha256` | SHA256 of the archive, installer and AppImage, in that order (`sha256sum -c` reads it) |
+| `leptron-VERSION.tar.gz.sha256.sig` | Detached OpenSSH signature of that checksum file |
+
+Install either package. The CLI works on its own. Leptron Launcher offers to
+install its matching CLI on first run, through this same installer: see
+[Leptron Launcher](#leptron-launcher).
 
 Only run a trusted installer. The embedded archive checksum cannot authenticate
 the installer itself. There is no production Leptron release key configured yet.
 The Lepton Runtime release key is separate. For an initial signed distribution,
 obtain the Leptron signer file independently through a trusted channel.
-Verify the signature and the checksums of both expected files before installation.
+Verify the signature and the checksums of the files you use before installation.
 
 ## Install or upgrade
 
@@ -150,6 +158,20 @@ outputs outside the source tree. Official Rust toolchain copyright notices
 are included in the artifact along with the crate notices. The build
 checks that the result has no ELF interpreter.
 
+To build the complete release including Leptron Launcher, also give
+`--launcher` and a folder for the hash-locked AppImage inputs. This needs
+`mksquashfs` with Zstandard and, on the first run, network access to fetch
+the inputs listed in `gui/appimage/inputs.sha256`. Keep that folder: the
+upstream AppImage runtime URL moves, and `--offline` rebuilds from it.
+
+```sh
+sh scripts/build-dist.sh --launcher --appimage-cache ~/leptron-appimage-inputs
+sha256sum -c dist/leptron-VERSION.tar.gz.sha256   # run inside dist/
+```
+
+The build is reproducible: the same source, toolchain, inputs and key give
+byte-identical files. See `gui/appimage/README.md` for the image itself.
+
 ## Release signing and trust (development)
 
 The builder accepts `--signing-key PATH` for an external OpenSSH Ed25519
@@ -166,8 +188,8 @@ The ordinary unsigned development workflow remains available in an
 unenrolled installation. For the first trusted installation or an explicit
 transition from a development build, verify the signed distribution and
 bootstrap key list independently **before running any installer code**.
-Then use `sh leptron-VERSION.install.sh --bootstrap-trust` with all four
-assets together. If replacing an existing same-version development build,
+Then use `sh leptron-VERSION.install.sh --bootstrap-trust` with the archive,
+checksum file and signature beside it. If replacing an existing same-version development build,
 also specify `--reinstall`. The installer embeds the public keys from the
 build source. This opt-in commits the initial policy only after successful
 activation. No production keys are configured in this checkout.
@@ -198,3 +220,44 @@ artifact. The static reader avoids depending on the build host's libc.
 Use an account-owned install and a Linux filesystem that supports ownership
 and hard links for the Library. This build has been exercised on Linux
 without Steam. An on-device SteamOS test remains separate.
+
+## Leptron Launcher
+
+`Leptron-Launcher-VERSION-x86_64.AppImage` is a normal portable AppImage for
+x86_64 desktops with glibc 2.34 or newer. Download it, make it executable and
+run it:
+
+```sh
+chmod +x Leptron-Launcher-VERSION-x86_64.AppImage
+./Leptron-Launcher-VERSION-x86_64.AppImage
+```
+
+It does not depend on its file name, its folder or an AppImage manager.
+Moving, replacing or deleting it leaves the installed CLI, Lepton Runtimes,
+Android Libraries, App Profiles and shortcuts unchanged: menu and Steam
+shortcuts run the installed CLI, never the AppImage. To update the Launcher,
+download and run a newer AppImage.
+
+On first run, if no Leptron CLI is installed, the Launcher explains what it
+will do and offers **Install Leptron**. That runs the installer carried in the
+image on the archive carried in the image, exactly as above, into
+`~/.local/share/leptron`. In a signed Launcher the image also carries the CLI's
+own signed two-line checksum file, so a first installation in a new home
+enrols the same release key as `--bootstrap-trust`, and an existing trusted
+installation checks the signature against its own policy. If
+`~/.local/bin/leptron` is a Lepton Runtime's command, the Launcher asks before
+replacing it (`--take-over-command`); uninstalling Leptron restores it. If
+you decline, the Launcher still works through the managed installation.
+
+The CLI and the Launcher are released together with the same version, then
+update independently: the CLI with `leptron self update`, the Launcher by
+replacing the AppImage. A different CLI version is tolerated. The Leptron page
+shows both versions and offers to install the CLI carried in the Launcher.
+
+### Optional: Gear Lever
+
+[Gear Lever](https://gearlever.mijorus.it/) can place the AppImage, add a
+menu entry and check GitHub for updates. Use repository `pjohno/leptron` and
+the release file pattern `Leptron-Launcher-*-x86_64.AppImage`. Leptron needs no
+AppImage manager. A manager does not check Leptron's signature: to verify a
+download yourself, check it against the signed checksum file.
