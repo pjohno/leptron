@@ -52,7 +52,8 @@ import tempfile
 
 # Embedded by the distribution builder, including in the retained recovery script.
 # BEGIN embedded dependencies
-from leptron.self_trust import (ReleaseError, _finish_trust, _load, _locked, _read, _write, verify,
+from leptron.release_version import Version
+from leptron.self_trust import (ReleaseError, encode, _finish_trust, _load, _locked, _read, _write, verify,
                                RELEASE_NAMESPACE, SIGNATURE_LIMIT)
 # END embedded dependencies
 
@@ -754,7 +755,90 @@ def activate(layout, version, stage, command, keys, initial=None, rollback=False
     return finish(layout, txn)
 
 
-def install(layout, archive, take_over, reinstall, script, bootstrap=False):
+def confirmation_digest(plan):
+    return hashlib.sha256(encode(plan)).hexdigest()
+
+
+def file_identity(path):
+    info = os.lstat(path)
+    return [info.st_dev, info.st_ino, info.st_ctime_ns]
+
+
+def installation_state(layout, operation):
+    """Read-only preflight shared by the running CLI and the locked installer."""
+    if recovery_required(layout):
+        raise ReleaseError("recovery-required", "Run the local installer with --recover before reviewing another plan.")
+    current, previous = links(layout)
+    if not current or os.path.islink(layout.versions):
+        raise ReleaseError("unmanaged-installation", "No active managed Leptron installation.")
+    if command_state(layout) != ("leptron", command_target(layout)):
+        raise ReleaseError("command-owner", "The user command no longer points to the managed active installation.")
+    trusted = policy(layout)
+    if operation == "update" and not trusted:
+        raise ReleaseError("trust-required", "Self-update requires a trusted installation. "
+                           "Use an independently verified installer for initial enrolment.")
+    keys = trusted["keys"] if trusted else None
+    folder = Path(layout.version_dir(current))
+    verify_version(folder, current, keys)
+    record = json.loads((folder / RECORD).read_text())
+    state = {"root": os.path.realpath(layout.root), "root_id": os.stat(layout.root).st_ino,
+             "state_dir": os.path.realpath(layout.state), "config_dir": os.path.realpath(xdg("XDG_CONFIG_HOME", ".config")),
+             "command": layout.command, "command_id": file_identity(layout.command),
+             "current": current, "current_id": file_identity(layout.current), "program_id": file_identity(folder),
+             "receipt_sha256": sha256_file(folder / RECORD), "installer_sha256": record["installer_sha256"],
+             "previous": previous, "previous_id": file_identity(layout.previous) if previous else None,
+             "policy_sha256": confirmation_digest(trusted) if trusted else None,
+             "trust_generation": trusted["generation"] if trusted else None}
+    return state, keys
+
+
+def review(layout, operation, target, selection, archive_hash=None, script_hash=None):
+    """Reconstruct local and artifact facts independently of the supplied confirmation."""
+    state, keys = installation_state(layout, operation)
+    if operation == "rollback":
+        if selection is not None:
+            raise ReleaseError("plan-changed", "Unexpected release selection for rollback.")
+        target = state["previous"]
+        if not target or target == state["current"]:
+            raise ReleaseError("no-rollback", "There is no distinct previous installation.")
+    else:
+        if not isinstance(selection, dict) or selection.get("tag") != "v" + target:
+            raise ReleaseError("plan-changed", "The release does not match the installer.")
+        version = Version("v" + target)
+        if version <= Version("v" + state["current"]):
+            raise ReleaseError("not-newer", "Self-update requires a newer version.")
+        if version.is_prerelease and selection.get("prereleases") is not True:
+            raise ReleaseError("prerelease", "Select prereleases explicitly with --prereleases.")
+    destination = Path(layout.version_dir(target))
+    plan = {"format": 1, "operation": operation, "installation": state, "target": target,
+            "destination": str(destination), "selection": selection, "existing": None}
+    if operation == "rollback" or os.path.lexists(destination):
+        verify_version(destination, target, keys)
+        receipt = json.loads((destination / RECORD).read_text())
+        plan["existing"] = {"identity": file_identity(destination), "receipt_sha256": sha256_file(destination / RECORD)}
+        if operation == "rollback":
+            archive_hash = receipt["archive_sha256"]
+            script_hash = receipt["installer_sha256"]
+        elif (receipt["archive_sha256"], receipt["installer_sha256"]) != (archive_hash, script_hash):
+            raise ReleaseError("different-build", "The target version already contains a different build.")
+    plan.update(archive_sha256=archive_hash, installer_sha256=script_hash,
+                authentication="verified" if keys else "local-development",
+                manifest_sha256=hashlib.sha256(signed_checksums(target, archive_hash, script_hash)).hexdigest())
+    return plan
+
+
+def check_handoff(layout, checked, operation, script, archive_hash=None):
+    """Called only under the installer lock, before any recovery or mutation."""
+    script_hash = sha256_file(script)
+    plan = review(layout, operation, VERSION, checked["selection"], archive_hash, script_hash)
+    if (confirmation_digest(plan) != checked["digest"]
+            or (operation == "rollback" and script_hash != plan["installation"]["installer_sha256"])):
+        raise ReleaseError("plan-changed", "The reviewed installation or release changed. Review a new plan.")
+    layout.result["digest"] = checked["digest"]
+    return script_hash
+
+
+def install(layout, archive, take_over, reinstall, script, bootstrap=False, checked=None):
     if not VERSION_PATTERN.fullmatch(VERSION):
         raise Refused("This installer has no version; build it with scripts/build-dist.sh.")
     if not os.path.isfile(archive):
@@ -771,7 +855,11 @@ def install(layout, archive, take_over, reinstall, script, bootstrap=False):
     # Early refusal leaves a foreign command and an empty home untouched.
     plan_command(layout, take_over)
     with installation_lock(layout):
-        recovery = recover(layout)
+        if checked is not None:
+            expected_script = check_handoff(layout, checked, "update", script, digest)
+            recovery = "idle"
+        else:
+            recovery = recover(layout)
         trusted = policy(layout)
         if bootstrap and (trusted or not BOOTSTRAP_KEYS):
             raise Refused("Bootstrap requires an uninitialised installation and a trusted signing key.")
@@ -789,6 +877,8 @@ def install(layout, archive, take_over, reinstall, script, bootstrap=False):
             if sha256_file(snapshot) != digest:
                 raise Refused("The archive changed during installation.")
             script_digest = sha256_file(script)
+            if checked is not None and script_digest != expected_script:
+                raise ReleaseError("plan-changed", "Installer changed after confirmation.")
             signature = None
             if keys:
                 if not os.path.isfile(sidecar) or not os.path.isfile(sidecar + ".sig"):
@@ -859,8 +949,10 @@ def install(layout, archive, take_over, reinstall, script, bootstrap=False):
     return EXIT_OK
 
 
-def rollback(layout):
+def rollback(layout, checked=None, script=None):
     with installation_lock(layout):
+        if checked is not None:
+            check_handoff(layout, checked, "rollback", script)
         require_idle(layout)
         trusted = policy(layout)
         current, previous = links(layout)
@@ -1026,7 +1118,7 @@ def run(argv, result):
     flags = {a for a in args if a.startswith("--")}
     positional = [a for a in args if not a.startswith("--")]
     known = {"--take-over-command", "--reinstall", "--rollback", "--prune", "--uninstall", "--purge", "--yes",
-             "--version", "--help", "--recover", "--bootstrap-trust"}
+             "--version", "--help", "--recover", "--bootstrap-trust", "--checked"}
     usage = USAGE.format(script=os.path.basename(script), version=VERSION)
     if flags - known or len(positional) > 1:
         sys.stderr.write(usage)
@@ -1046,6 +1138,14 @@ def run(argv, result):
     try:
         if os.geteuid() == 0:
             raise Refused("Leptron is installed for one user; do not run this as root.")
+        checked = None
+        if "--checked" in flags:
+            if flags not in ({"--checked"}, {"--checked", "--rollback"}):
+                raise Refused("Checked operations do not allow installation overrides.")
+            checked = json.loads(sys.stdin.buffer.read(16385))
+            if (not isinstance(checked, dict) or set(checked) != {"digest", "selection"}
+                    or not re.fullmatch("[0-9a-f]{64}", checked["digest"])):
+                raise Refused("Invalid installer confirmation.")
         layout = Layout()
         layout.result = result
         result["operation"] = next(iter(modes), "install").lstrip("-")
@@ -1056,7 +1156,7 @@ def run(argv, result):
                 say("Installer recovery: " + outcome)
             return EXIT_OK
         if "--rollback" in flags:
-            return rollback(layout)
+            return rollback(layout, checked, script)
         if "--prune" in flags:
             return prune(layout)
         if "--uninstall" in flags:
@@ -1064,7 +1164,7 @@ def run(argv, result):
         archive = positional[0] if positional else os.path.join(
             os.path.dirname(os.path.abspath(script)), "leptron-{}.tar.gz".format(VERSION))
         return install(layout, os.path.abspath(archive), "--take-over-command" in flags, "--reinstall" in flags,
-                       script, "--bootstrap-trust" in flags)
+                       script, "--bootstrap-trust" in flags, checked)
     except (Refused, ReleaseError) as refusal:
         result["reason"] = getattr(refusal, "reason", "refused")
         sys.stderr.write("leptron installer: {}\n".format(refusal))

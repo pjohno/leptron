@@ -6,6 +6,7 @@ uninstall and purge, the command link rules, and interrupted installs.
 Every test builds nothing itself: the class builds the distribution once,
 in three versions, and each test gets its own empty HOME.
 """
+import contextlib
 import fcntl
 import importlib.util
 import io
@@ -22,7 +23,8 @@ from unittest import mock
 
 from support import HomeTestCase, ROOT, inventory
 
-from leptron import paths
+import leptron
+from leptron import cli, paths, releases, self_releases, self_update
 
 V1 = (ROOT / "VERSION").read_text().strip()
 V2 = "0.1.0-test.2"
@@ -196,6 +198,16 @@ class FreshInstall(Installer):
 
 
 class Upgrade(Installer):
+    def test_local_development_self_rollback(self):
+        self.install()
+        self.install(version=V2)
+        preview = self.leptron_json("self", "rollback", "--dry-run", "--json", program=self.command)
+        self.assertEqual(preview["plan"]["authentication"], "local-development")
+        reply = self.leptron_json("self", "rollback", "--yes", "--expect", preview["digest"],
+                                  "--json", program=self.command)
+        self.assertEqual(reply["installer_exit"], 0)
+        self.assertEqual(self.installed_version(), V1)
+
     def test_upgrade_rollback_and_prune(self):
         self.install()
         out = self.install(version=V2)
@@ -851,7 +863,8 @@ class TrustedInstaller(Installer):
         cls.public = [key.with_suffix(".pub").read_text().split()[1] for key in cls.keys]
         (tree / "keys/leptron_allowed_signers").write_text(
             "".join(f"leptron-release ssh-ed25519 {k}\n" for k in cls.public))
-        for version, key in zip((V1, V2, V3), (cls.keys[1], cls.keys[1], cls.keys[0])):
+        for version in (V1, V2, V3, "0.1.0"):
+            key = cls.keys[0] if version == V3 else cls.keys[1]
             subprocess.run([sys.executable, "-I", "-B", str(tree / "scripts/build-dist.py"),
                             "--version", version, "--out", str(cls.signed), "--signing-key", str(key)],
                            check=True, stdout=subprocess.DEVNULL)
@@ -968,3 +981,263 @@ class TrustedInstaller(Installer):
         result = json.loads(self.install("--recover", "--json", script=self.data / "previous/install.sh"))
         self.assertEqual(result["state"], "restored")
         self.assertEqual(self.installed_version(), V1)
+
+    def feed(self, *versions):
+        """Serve exact locally built signed files through the normal transport seam."""
+        items = []
+        for index, version in enumerate(versions, 1):
+            url = f"https://github.com/pjohno/leptron/releases/download/v{version}/"
+            assets = [{"name": name, "id": i, "state": "uploaded", "size": (self.signed / name).stat().st_size,
+                       "browser_download_url": url + name}
+                      for i, name in enumerate(self_releases.asset_names(version).values(), 1)]
+            items.append(dict(id=index, tag_name="v" + version, published_at="2026-12-19T12:00:00Z",
+                              draft=False, prerelease="-" in version, assets=assets))
+        transport = mock.Mock(spec_set=["get_json", "_open"])
+        transport.get_json.return_value = items, None
+        transport._open.side_effect = lambda url, accept: (self.signed / url.split("/")[-1]).open("rb")
+        return transport
+
+    def change(self, transport, *args, code=0):
+        program = (self.data / "current").resolve()
+        output = io.StringIO()
+        with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.object(leptron, "PROGRAM", program), \
+                mock.patch.object(leptron, "__version__", (program / "VERSION").read_text().strip()), \
+                mock.patch.object(releases, "Transport", return_value=transport), contextlib.redirect_stdout(output):
+            actual = cli.main(["self", *args, "--json"])
+        self.assertEqual(actual, code, output.getvalue())
+        return json.loads(output.getvalue())
+
+    def test_self_update_preview_and_checked_apply(self):
+        self.enrol()
+        feed = self.feed(V2, V3, "0.1.0")
+        before = inventory(self.home)
+        result = self.change(feed, "update", "--dry-run")
+        self.assertEqual(result["plan"]["target"], "0.1.0")
+        self.assertEqual(result["plan"]["authentication"], "verified")
+        self.assertEqual(before, inventory(self.home))
+        self.env.update(LEPTRON_TEST_FAIL_AT="after-swap", BASH_ENV="/invalid", PYTHONPATH="/invalid")
+        result = self.change(feed, "update", "--yes", "--expect", result["digest"])
+        self.assertEqual(result["installer"]["state"], "installed")
+        self.assertEqual(self.installed_version(), "0.1.0")
+        self.assertEqual(result["previous_version"], V1)
+        self.assertFalse(result["recovery_required"])
+        self.assertEqual(self.change(feed, "update", V2, "--prereleases", "--dry-run", code=3)["reason"], "not-newer")
+        self.assertEqual(self.change(feed, "update", "--dry-run", code=3)["reason"], "not-newer")
+
+    def test_self_update_explicit_prerelease_and_consent(self):
+        self.enrol()
+        feed = self.feed(V2, V3)
+        self.assertEqual(self.change(feed, "update", "--dry-run", code=3)["reason"], "no-stable-releases")
+        self.assertEqual(self.change(feed, "update", V2, "--dry-run", code=3)["reason"], "prerelease")
+        request = ["update", V2, "--prereleases"]
+        digest = self.change(feed, *request, "--dry-run")["digest"]
+        for flags in ([], ["--yes"], ["--expect", digest], ["--yes", "--expect", "0" * 64]):
+            self.change(feed, *request, *flags, code=3)
+        self.change(feed, "update", "--prereleases", "--yes", "--expect", digest, code=3)
+        self.assertEqual(self.installed_version(), V1)
+        self.change(feed, *request, "--yes", "--expect", digest)
+        self.assertEqual(self.installed_version(), V2)
+
+    def test_self_update_release_change_and_tampering(self):
+        self.enrol()
+        feed = self.feed(V2)
+        request = ["update", "--prereleases"]
+        preview = self.change(feed, *request, "--dry-run")
+        with mock.patch.object(self_update, "handoff") as handoff:
+            feed.get_json.side_effect = [feed.get_json.return_value, self.feed(V2, V3).get_json.return_value]
+            result = self.change(feed, *request, "--yes", "--expect", preview["digest"], code=3)
+            self.assertEqual(result["reason"], "plan-changed")
+            feed = self.feed(V2)
+            feed.get_json.return_value[0][0]["assets"][0]["id"] = 42
+            self.change(feed, *request, "--yes", "--expect", preview["digest"], code=3)
+            original = feed._open.side_effect
+
+            def tamper(url, accept):
+                with original(url, accept) as src:
+                    data = src.read()
+                return io.BytesIO(b"!" + data[1:] if url.endswith(".install.sh") else data)
+
+            feed._open.side_effect = tamper
+            result = self.change(feed, *request, "--yes", "--expect", preview["digest"], code=3)
+            self.assertEqual(result["reason"], "checksum")
+            handoff.assert_not_called()
+
+    def test_self_update_under_lock_stale_and_pending(self):
+        self.enrol()
+        feed = self.feed("0.1.0")
+        digest = self.change(feed, "update", "--dry-run")["digest"]
+        real = self_update.handoff
+        staging = []
+
+        def race(script, archive, plan, expected):
+            staging.append(script.parent)
+            self.install(dist=self.signed, version=V2)
+            return real(script, archive, plan, expected)
+
+        with mock.patch.object(self_update, "handoff", side_effect=race):
+            result = self.change(feed, "update", "--yes", "--expect", digest, code=3)
+        self.assertEqual(result["installer"]["reason"], "plan-changed")
+        self.assertEqual(self.installed_version(), V2)
+        self.assertFalse(staging[0].exists())
+        digest = self.change(feed, "update", "--dry-run")["digest"]
+
+        def interrupt(script, archive, plan, expected):
+            self.install(dist=self.signed, version=V3, check=70, env=dict(self.env, LEPTRON_TEST_FAIL_AT="after-move"))
+            return real(script, archive, plan, expected)
+
+        with mock.patch.object(self_update, "handoff", side_effect=interrupt):
+            result = self.change(feed, "update", "--yes", "--expect", digest, code=3)
+        self.assertTrue(result["installer"]["recovery_required"])
+        self.assertTrue((self.data / "install-transaction.json").exists())
+        self.assertEqual(self.installed_version(), V2)
+
+    def test_self_update_busy_and_unknown_outcome(self):
+        self.enrol()
+        feed = self.feed("0.1.0")
+        digest = self.change(feed, "update", "--dry-run")["digest"]
+        with (self.data / ".install.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            reply = self.change(feed, "update", "--yes", "--expect", digest, code=3)
+            self.assertEqual(reply["installer"]["status"], "busy")
+        original = subprocess.run
+        attempts = []
+
+        def fail(command, **kwargs):
+            if command[0] != "/bin/sh":
+                return original(command, **kwargs)
+            attempts.append(command)
+            return subprocess.CompletedProcess(command, 0, b"{}", b"")
+
+        with mock.patch.object(subprocess, "run", side_effect=fail):
+            result = self.change(feed, "update", "--yes", "--expect", digest, code=1)
+        self.assertEqual(result["reason"], "outcome-unknown")
+        self.assertEqual(len(attempts), 1)
+        self.assertFalse(Path(attempts[0][1]).exists())
+
+    def test_self_rollback_is_local_and_checked(self):
+        self.enrol()
+        self.install(dist=self.signed, version=V2)
+        before = inventory(self.home)
+        preview = self.leptron_json("self", "rollback", "--dry-run", "--json", program=self.command)
+        self.assertEqual(preview["plan"]["target"], V1)
+        self.assertEqual(inventory(self.home), before)
+        args = ("self", "rollback", "--yes", "--expect", preview["digest"], "--json")
+        reply = self.leptron_json(*args, program=self.command)
+        self.assertEqual(reply["state"], "rolled-back")
+        self.assertEqual(self.installed_version(), V1)
+        self.leptron_json(*args, program=self.command, check=3)
+        self.assertEqual(self.installed_version(), V1)
+
+    def test_self_update_unenrolled_or_foreign_command(self):
+        self.install()
+        feed = self.feed("0.1.0")
+        self.assertEqual(self.change(feed, "update", "--dry-run", code=3)["reason"], "trust-required")
+        self.command.unlink()
+        self.command.write_text("foreign")
+        self.assertEqual(self.change(feed, "update", "--dry-run", code=3)["reason"], "command-owner")
+        feed.get_json.assert_not_called()
+
+    def test_self_update_trust_rotation_at_handoff(self):
+        from leptron import self_trust as trust
+        self.enrol()
+        feed = self.feed("0.1.0")
+        digest = self.change(feed, "update", "--dry-run")["digest"]
+        real = self_update.handoff
+
+        def rotate(script, archive, plan, expected):
+            # Both current and candidate remain signed by the second key. The plan still expires.
+            current = trust.load()
+            change = trust.encode(dict(format=1, generation=2, parent=trust.digest(trust.encode(current)),
+                                       keys=[self.public[1]], revoked=[self.public[0]]))
+            signature = subprocess.check_output(["ssh-keygen", "-q", "-Y", "sign", "-n", trust.POLICY_NAMESPACE,
+                                                 "-f", str(self.keys[1])], input=change)
+            trust.advance(change, signature)
+            return real(script, archive, plan, expected)
+
+        with mock.patch.object(self_update, "handoff", side_effect=rotate):
+            result = self.change(feed, "update", "--yes", "--expect", digest, code=3)
+        self.assertEqual(result["installer"]["reason"], "plan-changed")
+        self.assertEqual(self.installed_version(), V1)
+
+    def test_self_rollback_target_changed_under_lock(self):
+        self.enrol()
+        self.install(dist=self.signed, version=V2)
+        self.install(dist=self.signed, version=V3)
+        feed = self.feed()
+        result = self.change(feed, "rollback", "--dry-run")
+        real = self_update.handoff
+
+        def change_previous(script, archive, plan, expected):
+            previous = self.data / "previous"
+            previous.unlink()
+            previous.symlink_to("versions/" + V1)
+            return real(script, archive, plan, expected)
+
+        with mock.patch.object(self_update, "handoff", side_effect=change_previous):
+            reply = self.change(feed, "rollback", "--yes", "--expect", result["digest"], code=3)
+        self.assertEqual(reply["installer"]["reason"], "plan-changed")
+        self.assertEqual(self.installed_version(), V3)
+        feed.get_json.assert_not_called()
+        feed._open.assert_not_called()
+
+    def test_self_update_owner_changes_at_handoff(self):
+        self.enrol()
+        feed = self.feed("0.1.0")
+        digest = self.change(feed, "update", "--dry-run")["digest"]
+        real = self_update.handoff
+
+        def replace(script, archive, plan, expected):
+            self.command.unlink()
+            self.command.write_text("other")
+            return real(script, archive, plan, expected)
+
+        with mock.patch.object(self_update, "handoff", side_effect=replace):
+            result = self.change(feed, "update", "--yes", "--expect", digest, code=3)
+        self.assertEqual(result["installer"]["reason"], "command-owner")
+        self.assertEqual(self.command.read_text(), "other")
+        self.assertEqual(self.current(), "versions/" + V1)
+
+    def test_self_update_installer_failure_preserves_recovery(self):
+        self.enrol()
+        feed = self.feed("0.1.0")
+        digest = self.change(feed, "update", "--dry-run")["digest"]
+        original = subprocess.run
+
+        def fail(command, **kwargs):
+            if command[0] != "/bin/sh":
+                return original(command, **kwargs)
+            reply = dict(product="leptron", operation="install", status="error", reason="error",
+                         recovery_required=True, message="Cannot finish transaction.", transaction="fixture")
+            return subprocess.CompletedProcess(command, 1, json.dumps(reply).encode(), b"")
+
+        with mock.patch.object(subprocess, "run", side_effect=fail):
+            result = self.change(feed, "update", "--yes", "--expect", digest, code=1)
+        self.assertTrue(result["recovery_required"])
+        self.assertEqual(result["installer"]["transaction"], "fixture")
+
+    def test_self_update_command_cancellation_and_timeout(self):
+        self.enrol()
+        feed = self.feed("0.1.0")
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(leptron, "PROGRAM", (self.data / "current").resolve()), \
+                mock.patch.object(releases, "Transport", return_value=feed), \
+                mock.patch.object(cli.ui, "interactive", return_value=True), \
+                mock.patch.object(cli.ui, "ask", return_value=False), \
+                mock.patch.object(self_update, "handoff") as handoff, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(cli.main(["self", "update"]), 3)
+            handoff.assert_not_called()
+        digest = self.change(feed, "update", "--dry-run")["digest"]
+        original = subprocess.run
+        attempts = []
+
+        def timeout(command, **kwargs):
+            if command[0] != "/bin/sh":
+                return original(command, **kwargs)
+            attempts.append(command)
+            raise subprocess.TimeoutExpired(command, 300)
+
+        with mock.patch.object(subprocess, "run", side_effect=timeout):
+            reply = self.change(feed, "update", "--yes", "--expect", digest, code=1)
+        self.assertEqual(reply["state"], "unknown")
+        self.assertEqual(len(attempts), 1)
+        self.assertFalse(Path(attempts[0][1]).exists())

@@ -22,7 +22,7 @@ import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "lib"))
-from leptron import release_signature, releases, self_auth, self_releases, self_trust
+from leptron import release_signature, release_version, releases, self_auth, self_releases, self_trust
 
 SHIPPED_DIRS = ("bin", "lib", "docs", "keys", "LICENSES")
 SHIPPED_FILES = ("VERSION", "LICENSE", "PROVENANCE.md", "README.md", "INSTALL.md", "CHANGELOG.md")
@@ -155,6 +155,7 @@ def installer(version, digest):
     core = Path(self_trust.__file__).read_text(encoding="utf-8")
     core = core.split("# BEGIN standalone trust core")[1].split("# END standalone trust core")[0]
     embedded = Path(release_signature.__file__).read_text(encoding="utf-8") + core
+    embedded += "\n" + Path(release_version.__file__).read_text(encoding="utf-8")
     before, rest = program.split("# BEGIN embedded dependencies")
     _, after = rest.split("# END embedded dependencies")
     program = before + embedded + after

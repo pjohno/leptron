@@ -99,10 +99,10 @@ def candidate(item):
     return version
 
 
-def discover(transport=None, pages=5):
+def discover_items(transport=None, pages=5):
     transport = transport or releases.Transport(strict_pages=True)
     url = API
-    versions = set()
+    versions = {}
     for page in range(1, pages + 1):
         try:
             items, url = transport.get_json(url)
@@ -122,15 +122,19 @@ def discover(transport=None, pages=5):
                 continue
             if version in versions:
                 raise ReleaseError("incomplete-discovery", f"GitHub returned {version} more than once.")
-            versions.add(version)
+            versions[version] = item
         if url is None:
-            return sorted(versions, reverse=True)
+            return versions
         # Only follow consecutive pages from this product's release list.
         if (not isinstance(url, str) or not url.startswith(ENDPOINT + "?")
                 or urllib.parse.parse_qs(url.split("?", 1)[1], keep_blank_values=True)
                 != {"page": [str(page + 1)], "per_page": ["100"]}):
             raise ReleaseError("incomplete-discovery", "Unexpected next page in GitHub's release list.")
     raise ReleaseError("incomplete-discovery", "The GitHub release list exceeded the page limit.")
+
+
+def discover(transport=None, pages=5):
+    return sorted(discover_items(transport, pages), reverse=True)
 
 
 def query(command, prereleases=False, transport=None):

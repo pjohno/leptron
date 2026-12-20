@@ -38,6 +38,8 @@ from this list.
 | `lib/leptron/settings.py` | Original | MIT, The Leptron contributors |
 | `lib/leptron/paths.py` | Original | MIT, The Leptron contributors |
 | `lib/leptron/self_releases.py` | Original local installation inventory and standalone release discovery. | MIT, The Leptron contributors |
+| `lib/leptron/self_update.py` | Original checked self-update and rollback orchestration. | MIT, The Leptron contributors |
+| `lib/leptron/release_version.py` | SemVer comparison extracted from releases.py for use by the installer. | MIT, Valve Corporation and The Leptron contributors |
 | `lib/leptron/self_auth.py` | Original private staging and Leptron release authentication. | MIT, The Leptron contributors |
 | `lib/leptron/self_trust.py` | Original standalone trust policy and signed history verification. | MIT, The Leptron contributors |
 | `lib/leptron/release_signature.py` | Shared OpenSSH verification extracted from releases.py. | MIT, Valve Corporation and The Leptron contributors |

@@ -18,7 +18,6 @@ Trust:
   signature is "unsigned": checksums only show the files were not damaged,
   so installing one needs the person's explicit confirmation.
 """
-import functools
 import hashlib
 import json
 import os
@@ -32,6 +31,7 @@ import urllib.parse
 import urllib.request
 
 import leptron
+from leptron.release_version import TAG, Version, parse_version
 from leptron.release_signature import ReleaseError, valid_ssh_signature
 
 REPOSITORY = "pjohno/lepton-x86_64"
@@ -46,58 +46,11 @@ SIGNER = "lepton-release"
 KEYS = leptron.PROGRAM / "keys" / "allowed_signers"
 MANIFEST_LIMIT = 4096
 SIGNATURE_LIMIT = 16384
-_IDENT = r"(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)"
-TAG = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(%s(?:\.%s)*))?" % (_IDENT, _IDENT))
 SHA256_LINE = re.compile(r"([0-9a-f]{64}) [ *](\S+)")
 
 
 class RateLimitError(ReleaseError):
     """Preserve the runtime network reason while allowing callers to distinguish throttling."""
-
-
-# ---------------------------------------------------------------- versions
-
-@functools.total_ordering
-class Version:
-    """vMAJOR.MINOR.PATCH[-PRERELEASE], ordered by Semantic Versioning 2.0:
-    v0.1.0-alpha < v0.1.0-alpha.2 < v0.1.0-alpha.10 < v0.1.0-beta < v0.1.0."""
-
-    def __init__(self, tag):
-        match = TAG.fullmatch(tag or "")
-        if not match:
-            raise ValueError("not a Lepton release version: %r" % tag)
-        self.tag = tag
-        self.core = tuple(int(match.group(i)) for i in (1, 2, 3))
-        self.pre = tuple(match.group(4).split(".")) if match.group(4) else ()
-
-    @property
-    def is_prerelease(self):
-        return bool(self.pre)
-
-    def key(self):
-        pre = tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in self.pre)
-        return self.core + ((0, pre) if self.pre else (1, ()),)
-
-    def __eq__(self, other):
-        return self.key() == other.key()
-
-    def __lt__(self, other):
-        return self.key() < other.key()
-
-    def __hash__(self):
-        return hash(self.key())
-
-    def __str__(self):
-        return self.tag
-
-
-def parse_version(text):
-    """A Version from "v0.5.0" or "0.5.0"; None if it is not one."""
-    text = str(text or "")
-    try:
-        return Version(text if text.startswith("v") else "v" + text)
-    except ValueError:
-        return None
 
 
 def asset_names(tag, prefix=PREFIX):

@@ -149,6 +149,28 @@ def failure_text(result):
 
 # ---------------------------------------------------------------- commands
 
+def cmd_self_change(args):
+    from leptron import installer, self_update
+    try:
+        code, result = self_update.run(args)
+    except releases.ReleaseError as exc:
+        failed = exc.reason in ("malformed-response", "network", "rate-limit", "download", "incomplete-discovery")
+        return local_failure(args, "Leptron self-management failed", exc.reason, exc, error=failed,
+                             data={"recovery_required": exc.reason == "recovery-required"})
+    except installer.Refused as exc:
+        return local_failure(args, "Cannot review installation", "installation", exc)
+    except (OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
+        return local_failure(args, "Cannot review installation", "installation", exc, error=True)
+    if code:
+        result.update(title="Leptron self-management did not complete", actions=[],
+                      data={"recovery_required": result.get("recovery_required")})
+        if not args.json:
+            sys.stderr.write(result["message"] + "\n")
+            return code
+    emit(result, args.json)
+    return code
+
+
 def cmd_self(args):
     from leptron import self_releases
     try:
@@ -1339,6 +1361,20 @@ def build_parser():
             sub.add_argument("--prereleases", action="store_true", help="also include prereleases")
         add_json(sub)
         sub.set_defaults(handler=cmd_self)
+        parsers[("self", name)] = sub
+
+    for name, help_text in (("update", "review or install a newer authenticated Leptron release"),
+                            ("rollback", "review or switch to the previous local Leptron installation")):
+        sub = own_commands.add_parser(name, help=help_text, description=help_text, allow_abbrev=False)
+        if name == "update":
+            sub.add_argument("requested_version", nargs="?", metavar="VERSION", help="exact version (default: newest eligible)")
+            sub.add_argument("--prereleases", action="store_true", help="also include prereleases")
+        confirm = sub.add_mutually_exclusive_group()
+        confirm.add_argument("--dry-run", action="store_true", help="verify and show the plan without activation")
+        confirm.add_argument("--yes", action="store_true", help="apply the plan identified by --expect")
+        sub.add_argument("--expect", metavar="DIGEST", help="digest from an identical --dry-run request")
+        add_json(sub)
+        sub.set_defaults(handler=cmd_self_change)
         parsers[("self", name)] = sub
 
     rt = commands.add_parser("runtime", help="find, check and install Lepton Runtimes")

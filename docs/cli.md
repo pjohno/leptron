@@ -7,6 +7,8 @@ leptron status [--json]
 leptron self status [--json]
 leptron self available [--prereleases] [--json]
 leptron self check [--prereleases] [--json]
+leptron self update [VERSION] [--prereleases] [--dry-run | --yes --expect DIGEST] [--json]
+leptron self rollback [--dry-run | --yes --expect DIGEST] [--json]
 leptron runtime list [--all] [--json]
 leptron runtime info R [--verbose] [--timeout SECONDS] [--json]
 leptron runtime check R [--timeout SECONDS] [--json]
@@ -227,7 +229,7 @@ candidates; one that fits none is refused (`unknown-runtime`).
 
 ## Leptron itself
 
-All three `self` commands are read-only. They need no Lepton Runtime, Steam,
+The three discovery commands below are read-only. They need no Lepton Runtime, Steam,
 Podman, Qt or signing tools. They never fetch artifacts or check in the background.
 
 - `self status` reads only the local installation. It reports `running_version`,
@@ -259,6 +261,46 @@ updates. Discovery fails closed on malformed published releases. Errors return
 exit 1 and `status: "error"` with a `reason` such as `network`, `rate-limit`,
 `malformed-response` or `incomplete-discovery` (including pagination beyond
 five pages of 100). A partial list cannot establish the newest version.
+
+### Confirm a Leptron update or local rollback
+
+Run the active installed command. Updates require an enrolled installation
+and the independently trusted Leptron signing policy described in INSTALL.md.
+No unsigned override exists. No operation runs in the background.
+
+```sh
+leptron self update --dry-run --json
+leptron self update --yes --expect DIGEST --json
+leptron self rollback --dry-run --json
+leptron self rollback --yes --expect DIGEST --json
+```
+
+Replace DIGEST with the top-level `digest` from that operation's preview.
+Use the same VERSION and channel options in both calls. With no VERSION the
+newest eligible release is selected. Supply a version to pin it explicitly.
+Use `--prereleases` even for an explicitly named prerelease. Updates must
+advance SemVer. Use local rollback to return to the recorded previous
+installation. An unenrolled development home can roll back locally and its
+plan reports `local-development`. In an enrolled home the retained build must
+still be authorised. Neither rollback step uses the network.
+
+The update preview downloads and verifies the release in private temporary
+storage, then discards it. It does not activate anything. A successful preview
+returns `state: "planned"` and a `plan` containing the installation, destination,
+selection, policy identity and checksums. Execution downloads and verifies
+again. A terminal can review and confirm in one invocation without flags.
+JSON and other non-interactive callers must use the checked pair. Bare
+`--yes` is refused. A changed selection, installation or policy needs a new
+preview. The installer reconstructs the plan under lock before activation.
+
+A completed handoff includes the installer's JSON as `installer` and its
+exit code as `installer_exit`. Success reports `installed` or `rolled-back`.
+Busy installers return CLI exit 3 with `status: "busy"` and installer exit 4.
+Refusals also return 3. Errors return 1. An interrupted or inconsistent
+reply gives `reason: "outcome-unknown"` with unknown recovery requirements.
+Do not repeat a change blindly. Check `self status` and use a trusted
+standalone installer's `--recover --json` for an unknown result or a pending
+transaction. Review the resulting state before planning any further action.
 
 ## Lepton Runtime releases and trust
 
