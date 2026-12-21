@@ -873,6 +873,30 @@ class TrustedInstaller(Installer):
             subprocess.run([sys.executable, "-I", "-B", str(tree / "scripts/build-dist.py"),
                             "--version", version, "--out", str(cls.signed), "--signing-key", str(key)],
                            check=True, stdout=subprocess.DEVNULL)
+        # What a release publishes: the same CLI files plus a (synthetic) Launcher and source archive.
+        cls.published = cls.dist / "published"
+        cls.published.mkdir()
+        for version in (V1, V2, V3, "0.1.0"):
+            cls.extend(cls.published, version)
+
+    @classmethod
+    def extend(cls, folder, version, lines=None):
+        """Copy a signed CLI build and add the Launcher and source lines (or lines), re-signed."""
+        names = self_releases.asset_names(version)
+        for kind in ("archive", "installer"):
+            shutil.copy(cls.signed / names[kind], folder / names[kind])
+        if lines is None:
+            lines = ""
+            for kind in ("launcher", "sources"):
+                (folder / names[kind]).write_bytes(f"synthetic {kind} {version}".encode())
+                lines += "{}  {}\n".format(hashlib.sha256((folder / names[kind]).read_bytes()).hexdigest(),
+                                           names[kind])
+        data = (cls.signed / names["manifest"]).read_bytes() + lines.encode()
+        (folder / names["manifest"]).write_bytes(data)
+        key = cls.keys[0] if version == V3 else cls.keys[1]
+        (folder / names["signature"]).write_bytes(subprocess.check_output(
+            ["ssh-keygen", "-Y", "sign", "-q", "-n", "leptron-release", "-f", str(key)], input=data))
+        return folder
 
     def setUp(self):
         super().setUp()
@@ -987,61 +1011,104 @@ class TrustedInstaller(Installer):
         self.assertEqual(result["state"], "restored")
         self.assertEqual(self.installed_version(), V1)
 
-    def with_launcher(self, version, line=None):
-        """A copy of the signed release whose checksum file also lists a (synthetic) Launcher."""
-        folder = self.work / f"launcher-{version}"
+    def with_lines(self, version, lines):
+        folder = self.work / f"extended-{version}-{hashlib.sha256(lines.encode()).hexdigest()[:8]}"
         folder.mkdir(exist_ok=True)
         names = self_releases.asset_names(version)
-        for kind in ("archive", "installer"):
-            shutil.copy(self.signed / names[kind], folder / names[kind])
-        (folder / names["launcher"]).write_bytes(b"synthetic Leptron Launcher " + version.encode())
-        line = line or "{}  {}\n".format(hashlib.sha256((folder / names["launcher"]).read_bytes()).hexdigest(),
-                                          names["launcher"])
-        data = (self.signed / names["manifest"]).read_bytes() + line.encode()
-        (folder / names["manifest"]).write_bytes(data)
-        key = self.keys[0] if version == V3 else self.keys[1]
-        (folder / names["signature"]).write_bytes(subprocess.check_output(
-            ["ssh-keygen", "-Y", "sign", "-q", "-n", "leptron-release", "-f", str(key)], input=data))
-        return folder
+        for kind in ("launcher", "sources"):
+            if "  " + names[kind] + "\n" in lines:
+                shutil.copy(self.published / names[kind], folder / names[kind])
+        return self.extend(folder, version, lines)
 
-    def test_signed_launcher_checksum_is_recorded_and_rechecked(self):
+    def line(self, version, kind):
+        name = self_releases.asset_names(version)[kind]
+        return "{}  {}\n".format(hashlib.sha256((self.published / name).read_bytes()).hexdigest(), name)
+
+    def test_signed_launcher_and_sources_are_recorded_and_rechecked(self):
         self.enrol()
-        folder = self.with_launcher(V2)
-        self.install(dist=folder, version=V2)
+        self.install(dist=self.published, version=V2)
         record = json.loads((self.data / "versions" / V2 / "INSTALL-RECORD.json").read_text())
-        self.assertEqual(record["launcher_sha256"], hashlib.sha256(
-            (folder / self_releases.launcher_name(V2)).read_bytes()).hexdigest())
-        # Rollback in both directions re-verifies each retained signature.
+        names = self_releases.asset_names(V2)
+        for kind in ("launcher", "sources"):
+            self.assertEqual(record[kind + "_sha256"], hashlib.sha256(
+                (self.published / names[kind]).read_bytes()).hexdigest())
+        # Rollback in both directions re-verifies each retained signature, the four-line one included.
         self.install("--rollback", script=self.data / "current/install.sh")
         self.assertEqual(self.installed_version(), V1)
         self.install("--rollback", script=self.data / "current/install.sh")
         self.assertEqual(self.installed_version(), V2)
-        # Any other addition to the signed checksums is refused, even when signed.
-        self.reset_home()
-        self.enrol()
-        for line in ("{}  Leptron-Launcher-{}-x86_64.AppImage\n".format("0" * 64, V3),
-                     "{}  other-file\n".format("0" * 64),
-                     "{}  Leptron-Launcher-{}-x86_64.AppImage".format("0" * 64, V2)):
-            bad = self.with_launcher(V2, line)
-            self.install(dist=bad, version=V2, check=3)
-            self.assertEqual(self.installed_version(), V1)
+        # A changed record no longer matches its signature, so rollback refuses it.
+        self.install("--rollback", script=self.data / "current/install.sh")
+        path = self.data / "versions" / V2 / "INSTALL-RECORD.json"
+        path.parent.chmod(0o700)
+        path.chmod(0o600)
+        path.write_text(json.dumps(dict(record, sources_sha256="0" * 64)))
+        self.install("--rollback", script=self.data / "current/install.sh", check=3)
+        self.assertEqual(self.installed_version(), V1)
 
-    def test_self_update_with_launcher_in_the_release(self):
+    def test_internal_builds_with_fewer_lines_still_install(self):
+        # Internal development builds: CLI only, or with the Launcher but no source archive.
         self.enrol()
-        self.signed_launcher = self.with_launcher("0.1.0")
-        feed = self.feed("0.1.0", dist=self.signed_launcher)
+        self.install(dist=self.with_lines(V2, self.line(V2, "launcher")), version=V2)
+        record = json.loads((self.data / "versions" / V2 / "INSTALL-RECORD.json").read_text())
+        self.assertIsNotNone(record["launcher_sha256"])
+        self.assertIsNone(record["sources_sha256"])
+        self.install("--rollback", script=self.data / "current/install.sh")
+        self.install("--rollback", script=self.data / "current/install.sh")
+        self.assertEqual(self.installed_version(), V2)
+
+    def test_only_canonical_additions_are_accepted(self):
+        self.enrol()
+        launcher, sources = self.line(V2, "launcher"), self.line(V2, "sources")
+        zero = "0" * 64
+        for lines in (sources, sources + launcher, launcher + sources + sources, launcher + launcher,
+                      "{}  Leptron-Launcher-{}-x86_64.AppImage\n".format(zero, V3) + sources,
+                      launcher + "{}  leptron-{}-sources.tar.xz\n".format(zero, V3),
+                      launcher + "{}  leptron-{}-sources.tar.gz\n".format(zero, V2),
+                      launcher + "{}  other-file\n".format(zero),
+                      launcher + sources.rstrip("\n")):
+            with self.subTest(lines=lines):
+                self.install(dist=self.with_lines(V2, lines), version=V2, check=3)
+                self.assertEqual(self.installed_version(), V1)
+
+    def test_self_update_lists_launcher_and_sources_but_never_downloads_them(self):
+        self.enrol()
+        feed = self.feed("0.1.0")
         preview = self.change(feed, "update", "--dry-run")
         listed = [a for a in preview["plan"]["selection"]["assets"]]
-        self.assertIn(self_releases.launcher_name("0.1.0"), listed)
+        names = self_releases.asset_names("0.1.0")
+        self.assertIn(names["launcher"], listed)
+        self.assertIn(names["sources"], listed)
         result = self.change(feed, "update", "--yes", "--expect", preview["digest"])
         self.assertEqual(result["installer"]["state"], "installed")
         self.assertEqual(self.installed_version(), "0.1.0")
         downloaded = [c.args[0].split("/")[-1] for c in feed._open.call_args_list]
-        self.assertNotIn(self_releases.launcher_name("0.1.0"), downloaded)
+        self.assertEqual(set(downloaded), {names[k] for k in ("manifest", "signature", "archive", "installer")})
+        record = json.loads((self.data / "versions/0.1.0/INSTALL-RECORD.json").read_text())
+        self.assertEqual(record["sources_sha256"], hashlib.sha256((self.published / names["sources"]).read_bytes()).hexdigest())
+        # Rollback after self-update re-verifies the four-line signature.
+        preview = self.leptron_json("self", "rollback", "--dry-run", "--json", program=self.command)
+        reply = self.leptron_json("self", "rollback", "--yes", "--expect", preview["digest"], "--json",
+                                  program=self.command)
+        self.assertEqual(reply["state"], "rolled-back")
+        self.assertEqual(self.installed_version(), V1)
+
+    def test_self_update_refuses_internal_builds(self):
+        # A validly signed CLI-only or Launcher-only build is not a release.
+        self.enrol()
+        for dist in (self.signed, self.with_lines("0.1.0", self.line("0.1.0", "launcher"))):
+            result = self.change(self.feed("0.1.0", dist=dist), "update", "--dry-run", code=1)
+            self.assertEqual(result["reason"], "malformed-response")
+        # Even with all six assets, the signed checksums must list all four payloads.
+        folder = self.with_lines("0.1.0", self.line("0.1.0", "launcher"))
+        shutil.copy(self.published / self_releases.sources_name("0.1.0"), folder)
+        result = self.change(self.feed("0.1.0", dist=folder), "update", "--dry-run", code=3)
+        self.assertEqual(result["reason"], "manifest")
+        self.assertEqual(self.installed_version(), V1)
 
     def feed(self, *versions, dist=None):
         """Serve exact locally built signed files through the normal transport seam."""
-        dist = dist or self.signed
+        dist = dist or self.published
         items = []
         for index, version in enumerate(versions, 1):
             url = f"https://github.com/pjohno/leptron/releases/download/v{version}/"

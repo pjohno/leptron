@@ -80,7 +80,7 @@ def asset_names(version):
     base = "leptron-" + version
     return {"archive": base + ".tar.gz", "installer": base + ".install.sh",
             "manifest": base + ".tar.gz.sha256", "signature": base + ".tar.gz.sha256.sig",
-            "launcher": launcher_name(version)}
+            "launcher": launcher_name(version), "sources": sources_name(version)}
 
 
 def launcher_name(version):
@@ -88,8 +88,14 @@ def launcher_name(version):
     return f"Leptron-Launcher-{version}-x86_64.AppImage"
 
 
-# The CLI never downloads the Launcher. A release lists it, and its signed checksum, together or not at all.
-OPTIONAL = ("launcher",)
+def sources_name(version):
+    """The corresponding source of the Launcher's bundled components, listed in the signed checksums."""
+    return f"leptron-{version}-sources.tar.xz"
+
+
+# Every published release carries all six assets. The CLI never downloads the Launcher or the sources;
+# it only requires them to be present and listed in the signed checksums.
+NOT_DOWNLOADED = ("launcher", "sources")
 
 
 def candidate(item):
@@ -112,8 +118,7 @@ def candidate(item):
         raise malformed(f"{tag} has an invalid publication date.") from None
 
     names = asset_names(tag[1:])
-    expected = {name for kind, name in names.items() if kind not in OPTIONAL}
-    allowed = set(names.values())
+    expected = allowed = set(names.values())
     assets = item.get("assets")
     if not isinstance(assets, list):
         raise malformed(f"{tag} has no asset list.")

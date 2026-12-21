@@ -5,24 +5,31 @@
   sources.py fetch --cache DIR [--offline]        download and verify every pinned source
   sources.py notices --cache DIR [--check]        regenerate notices/ from those sources
   sources.py bundle --cache DIR --version V --out FILE [--revision REV]
+  sources.py ci-log --log FILE                    compare type2-runtime's CI log with sources.json
 
 sources.json pins every archive by SHA-256. notices/ holds the licence texts and
 notices shipped in the image's licenses/ folder; each is generated from a pinned
-source, so --check proves the committed copies match their upstream originals.
-The bundle is one deterministic tar with the exact sources, build materials,
-notices and the Leptron source at REV, for separate hosting (see SOURCES.md).
+source (or, for the libfuse change notice, from the facts recorded in
+sources.json), so --check proves the committed copies match.
+The bundle, leptron-VERSION-sources.tar.xz, is one deterministic tar (xz, preset 6)
+with the exact sources, build materials, notices and the Leptron source at REV.
+It is published in the same release as the Launcher (see SOURCES.md);
+scripts/build-dist.py --sources builds it as part of release preparation.
 """
 import argparse
 import hashlib
 import io
 import json
+import lzma
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+import textwrap
 import urllib.request
 
 HERE = Path(__file__).resolve().parent
@@ -205,6 +212,31 @@ def cpython_incorporated(cache):
     return (header + text[start:]).encode()
 
 
+def change_notices(data):
+    """Prominent notices of upstream modifications to LGPL code, from the facts in sources.json."""
+    result = {}
+    for entry in data.get("modifications", []):
+        component = entry["component"]
+        lines = [f"{component}: notice of modification", "",
+                 f"The file {entry['file']} of {component} in this software was modified by",
+                 f"{entry['by']}.", "It is not modified by Leptron (Leptron's own changes: "
+                 f"{entry['leptron_changes']}).", "",
+                 "What changed:", *textwrap.wrap(entry["description"], 76, initial_indent="  ",
+                                                 subsequent_indent="  "), "",
+                 f"The change is the patch {entry['patch']} of that project",
+                 f"(SHA-256 {entry['patch_sha256']}),",
+                 "shipped unchanged beside this notice and in the corresponding source.", "",
+                 "Dates of the change, as recorded in the project's git history:"]
+        for item in entry["history"]:
+            lines.append(f"  {item['author_date'][:10]}  {item['change']}: commit {item['commit'][:12]}")
+            lines.append(f"              by {item['author']}, \"{item['summary']}\"")
+        lines += ["", "Source of these facts:", *textwrap.wrap(entry["history_source"] + ".", 76, break_on_hyphens=False,
+                                                             initial_indent="  ", subsequent_indent="  ")]
+        name = component.replace(" ", "-") + "-CHANGES.txt"
+        result[name] = ("\n".join(lines) + "\n").encode()
+    return result
+
+
 def notices(cache):
     """The exact notice files, keyed by name, generated from the pinned sources."""
     archives = {}
@@ -218,6 +250,12 @@ def notices(cache):
         result[name] = archives[source].read(member)
     result[f"qt-{QT_VERSION}-third-party.txt"] = qt_third_party(cache)
     result["cpython-3.13.18-incorporated-software.txt"] = cpython_incorporated(cache)
+    data = manifest()
+    for entry in data.get("modifications", []):
+        patch = result.get("type2-runtime-libfuse-mount.c.diff", b"")
+        if hashlib.sha256(patch).hexdigest() != entry["patch_sha256"]:
+            raise SystemExit(f"sources.json: the recorded patch of {entry['component']} differs from the pinned one")
+    result.update(change_notices(data))
     return result
 
 
@@ -241,13 +279,18 @@ def tar_add(tar, name, data=None, path=None, mode=0o644):
         tar.addfile(info, io.BytesIO(data))
 
 
+def bundle_name(version):
+    return f"leptron-{version}-sources.tar.xz"
+
+
 def bundle(cache, version, out, revision="HEAD"):
-    """Write Leptron-Launcher-VERSION-sources.tar deterministically; return its sha256."""
+    """Write leptron-VERSION-sources.tar.xz deterministically; return its sha256.
+    The tar is byte-for-byte reproducible; the xz layer also depends on the liblzma version."""
     data = fetch(cache, offline=True)
     problems = check_notices(cache)
     if problems:
         raise SystemExit("notices/ differs from the pinned sources: " + ", ".join(problems))
-    top = f"Leptron-Launcher-{version}-sources/"
+    top = f"leptron-{version}-sources/"
     source = subprocess.run(["git", "-C", str(ROOT), "-c", "tar.umask=0022", "archive", "--format=tar",
                              f"--prefix=leptron-{version}/", revision], check=True, capture_output=True).stdout
     commit = subprocess.run(["git", "-C", str(ROOT), "rev-parse", revision + "^{commit}"], check=True,
@@ -271,22 +314,60 @@ def bundle(cache, version, out, revision="HEAD"):
         digest = hashlib.sha256(content if path is None else path.read_bytes()).hexdigest()
         sums.append(f"{digest}  {name}\n")
     files.append(("SHA256SUMS", "".join(sums).encode(), None, 0o644))
-    with out.open("xb") as stream, tarfile.open(fileobj=stream, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+    with out.open("xb") as stream, \
+            lzma.LZMAFile(stream, "wb", format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, preset=6) as packed, \
+            tarfile.open(fileobj=packed, mode="w", format=tarfile.USTAR_FORMAT) as tar:
         for name, content, path, mode in files:
             tar_add(tar, top + name, content, path, mode)
-    return hashlib.sha256(out.read_bytes()).hexdigest()
+    digest = hashlib.sha256()
+    with out.open("rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def check_ci_log(log):
+    """Compare the Alpine packages installed in type2-runtime's CI job with sources.json.
+    Returns (sha256 of the log, list of problems). The log stays evidence: keep it and its sha256."""
+    data = log.read_bytes()
+    expected = manifest()["runtime_build"]["packages"]
+    installed = {}
+    for name, version in re.findall(r"Installing (\S+) \(([^)\s]+)\)", data.decode("utf-8", "replace")):
+        installed.setdefault(name, set()).add(version)
+    problems = []
+    for name, version in expected.items():
+        found = installed.get(name, set())
+        if not found:
+            problems.append(f"{name}: not installed in this log")
+        elif not all(v == version or v.startswith(version + "-") for v in found):
+            problems.append(f"{name}: log has {', '.join(sorted(found))}, sources.json has {version}")
+    return hashlib.sha256(data).hexdigest(), problems
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=("fetch", "notices", "bundle"))
-    parser.add_argument("--cache", type=Path, required=True)
+    parser.add_argument("command", choices=("fetch", "notices", "bundle", "ci-log"))
+    parser.add_argument("--cache", type=Path)
+    parser.add_argument("--log", type=Path, help="with ci-log: the downloaded type2-runtime CI job log")
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--check", action="store_true", help="with notices: compare, change nothing")
     parser.add_argument("--version")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--revision", default="HEAD")
     args = parser.parse_args()
+    if args.command == "ci-log":
+        if not args.log:
+            parser.error("ci-log needs --log FILE")
+        digest, problems = check_ci_log(args.log)
+        print(f"{digest}  {args.log.name}")
+        for problem in problems:
+            print("MISMATCH", problem)
+        if problems:
+            sys.exit(1)
+        print("The log confirms every runtime package version in sources.json.")
+        return
+    if not args.cache:
+        parser.error(args.command + " needs --cache DIR")
     if args.command == "fetch":
         fetch(args.cache, args.offline)
         print("All pinned sources present and verified.")

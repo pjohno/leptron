@@ -545,25 +545,35 @@ def policy(layout, recover=False):
         return _load(*records)[1]
 
 
-def signed_checksums(version, archive_hash, script_hash, launcher_hash=None):
-    """The exact signed checksum file: archive, installer, then Leptron Launcher if the release has one."""
+def signed_checksums(version, archive_hash, script_hash, launcher_hash=None, sources_hash=None):
+    """The exact signed checksum file: archive, installer, then Leptron Launcher and the source archive.
+    A published release lists all four; internal development builds may stop after the installer or
+    after the Launcher. The sources are never listed without the Launcher."""
+    if sources_hash is not None and launcher_hash is None:
+        raise Refused("A source archive is listed without Leptron Launcher.")
     text = (f"{archive_hash}  leptron-{version}.tar.gz\n"
             f"{script_hash}  leptron-{version}.install.sh\n")
     if launcher_hash is not None:
         text += f"{launcher_hash}  Leptron-Launcher-{version}-x86_64.AppImage\n"
+    if sources_hash is not None:
+        text += f"{sources_hash}  leptron-{version}-sources.tar.xz\n"
     return text.encode("ascii")
 
 
 def read_signed_checksums(sidecar, archive_hash, script_hash):
-    """(bytes, Launcher sha256 or None). Only the Launcher's checksum may be added to the CLI's two."""
+    """(bytes, Launcher sha256 or None, sources sha256 or None). Only the Launcher's checksum, and then
+    the source archive's, may follow the CLI's two lines."""
     with open(sidecar, "rb") as handle:
         data = handle.read(MANIFEST_LIMIT + 1)
     base = signed_checksums(VERSION, archive_hash, script_hash)
-    extra = re.fullmatch(rb"([0-9a-f]{64})  Leptron-Launcher-" + re.escape(VERSION.encode("ascii"))
-                         + rb"-x86_64\.AppImage\n", data[len(base):]) if data.startswith(base) else None
-    if data != base and not extra:
+    version = re.escape(VERSION.encode("ascii"))
+    extra = re.fullmatch(rb"(?:([0-9a-f]{64})  Leptron-Launcher-" + version + rb"-x86_64\.AppImage\n"
+                         rb"(?:([0-9a-f]{64})  leptron-" + version + rb"-sources\.tar\.xz\n)?)?",
+                         data[len(base):]) if data.startswith(base) else None
+    if not extra:
         raise Refused("The signed release manifest does not match the installer and archive.")
-    return data, extra.group(1).decode("ascii") if extra else None
+    launcher, sources = (h.decode("ascii") if h else None for h in extra.groups())
+    return data, launcher, sources
 
 
 def verify_version(folder, version, keys):
@@ -583,7 +593,7 @@ def verify_version(folder, version, keys):
         if record.get("trust_format") != 1 or not isinstance(record.get("signature"), str):
             raise Refused("This version cannot enforce the established trust policy.")
         data = signed_checksums(version, record["archive_sha256"], record["installer_sha256"],
-                                record.get("launcher_sha256"))
+                                record.get("launcher_sha256"), record.get("sources_sha256"))
         verify(data, record["signature"].encode("ascii"), keys, RELEASE_NAMESPACE)
     return manifest
 
@@ -810,7 +820,8 @@ def installation_state(layout, operation):
     return state, keys
 
 
-def review(layout, operation, target, selection, archive_hash=None, script_hash=None, launcher_hash=None):
+def review(layout, operation, target, selection, archive_hash=None, script_hash=None, launcher_hash=None,
+           sources_hash=None):
     """Reconstruct local and artifact facts independently of the supplied confirmation."""
     state, keys = installation_state(layout, operation)
     if operation == "rollback":
@@ -838,19 +849,21 @@ def review(layout, operation, target, selection, archive_hash=None, script_hash=
             archive_hash = receipt["archive_sha256"]
             script_hash = receipt["installer_sha256"]
             launcher_hash = receipt.get("launcher_sha256")
+            sources_hash = receipt.get("sources_sha256")
         elif (receipt["archive_sha256"], receipt["installer_sha256"]) != (archive_hash, script_hash):
             raise ReleaseError("different-build", "The target version already contains a different build.")
     plan.update(archive_sha256=archive_hash, installer_sha256=script_hash,
                 authentication="verified" if keys else "local-development",
                 manifest_sha256=hashlib.sha256(
-                    signed_checksums(target, archive_hash, script_hash, launcher_hash)).hexdigest())
+                    signed_checksums(target, archive_hash, script_hash, launcher_hash, sources_hash)).hexdigest())
     return plan
 
 
-def check_handoff(layout, checked, operation, script, archive_hash=None, launcher_hash=None):
+def check_handoff(layout, checked, operation, script, archive_hash=None, launcher_hash=None, sources_hash=None):
     """Called only under the installer lock, before any recovery or mutation."""
     script_hash = sha256_file(script)
-    plan = review(layout, operation, VERSION, checked["selection"], archive_hash, script_hash, launcher_hash)
+    plan = review(layout, operation, VERSION, checked["selection"], archive_hash, script_hash, launcher_hash,
+                  sources_hash)
     if (confirmation_digest(plan) != checked["digest"]
             or (operation == "rollback" and script_hash != plan["installation"]["installer_sha256"])):
         raise ReleaseError("plan-changed", "The reviewed installation or release changed. Review a new plan.")
@@ -875,12 +888,12 @@ def install(layout, archive, take_over, reinstall, script, bootstrap=False, chec
     # Early refusal leaves a foreign command and an empty home untouched.
     plan_command(layout, take_over)
     with installation_lock(layout):
-        launcher_hash = None
+        launcher_hash = sources_hash = None
         if checked is not None:
             if not os.path.isfile(sidecar):
                 raise Refused("A trusted installation requires a signed checksum manifest.")
-            _, launcher_hash = read_signed_checksums(sidecar, digest, sha256_file(script))
-            expected_script = check_handoff(layout, checked, "update", script, digest, launcher_hash)
+            _, launcher_hash, sources_hash = read_signed_checksums(sidecar, digest, sha256_file(script))
+            expected_script = check_handoff(layout, checked, "update", script, digest, launcher_hash, sources_hash)
             recovery = "idle"
         else:
             recovery = recover(layout)
@@ -907,10 +920,10 @@ def install(layout, archive, take_over, reinstall, script, bootstrap=False, chec
             if keys:
                 if not os.path.isfile(sidecar) or not os.path.isfile(sidecar + ".sig"):
                     raise Refused("A trusted installation requires a signed checksum manifest.")
-                manifest, listed = read_signed_checksums(sidecar, digest, script_digest)
-                if checked is not None and listed != launcher_hash:
+                manifest, listed, listed_sources = read_signed_checksums(sidecar, digest, script_digest)
+                if checked is not None and (listed, listed_sources) != (launcher_hash, sources_hash):
                     raise ReleaseError("plan-changed", "The signed release manifest changed after confirmation.")
-                launcher_hash = listed
+                launcher_hash, sources_hash = listed, listed_sources
                 with open(sidecar + ".sig", "rb") as handle:
                     signature = handle.read(SIGNATURE_LIMIT + 1)
                 verify(manifest, signature, keys, RELEASE_NAMESPACE)
@@ -948,6 +961,7 @@ def install(layout, archive, take_over, reinstall, script, bootstrap=False, chec
                     "installer_sha256": script_digest, "trust_format": 1 if keys else None,
                     "signature": signature.decode("ascii") if signature else None,
                     "launcher_sha256": launcher_hash if keys else None,
+                    "sources_sha256": sources_hash if keys else None,
                     "installed_at": now(), "installer": "install.sh {}".format(VERSION)})
                 make_read_only(str(top), top=False)
             skipped = activate(layout, VERSION, stage, [action, state, old_target], keys, initial)

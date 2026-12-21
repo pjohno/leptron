@@ -44,7 +44,8 @@ class Authentication(HomeTestCase):
             self.root = trust._finish_trust(*records, trust.bundled_keys(folder))
         self.anchor = paths.data_dir() / "release-trust/anchor.json"
         self.history = paths.state_dir() / "release-trust/history.json"
-        self.files = {"archive": b"synthetic archive", "installer": b"never execute this"}
+        self.files = {"archive": b"synthetic archive", "installer": b"never execute this",
+                      "launcher": b"Leptron Launcher image", "sources": b"corresponding source"}
         self.sign_files()
         self.requests = []
 
@@ -65,7 +66,7 @@ class Authentication(HomeTestCase):
 
     def sign_files(self, key=None):
         data = "".join(hashlib.sha256(self.files[k]).hexdigest() + "  " + self.names[k] + "\n"
-                       for k in ("archive", "installer", "launcher") if k in self.files).encode()
+                       for k in auth.PAYLOADS if k in self.files).encode()
         self.files.update(manifest=data, signature=self.sign(key or self.first, data))
 
     def release(self):
@@ -101,32 +102,47 @@ class Authentication(HomeTestCase):
                 result.recheck()
         self.assertFalse(result.directory.exists())
 
-    def test_launcher_is_checksummed_but_never_downloaded(self):
-        self.files["launcher"] = b"Leptron Launcher image"
-        self.sign_files()
+    def test_launcher_and_sources_are_checksummed_but_never_downloaded(self):
         with auth.stage(self.release(), self) as result:
             self.assertEqual(self.requests, ["manifest", "signature", "archive", "installer"])
             self.assertEqual(result.launcher_sha256, hashlib.sha256(self.files["launcher"]).hexdigest())
-            self.assertEqual(len(self.files["manifest"].splitlines()), 3)
+            self.assertEqual(result.sources_sha256, hashlib.sha256(self.files["sources"]).hexdigest())
+            self.assertEqual(len(self.files["manifest"].splitlines()), 4)
             result.recheck()
+            self.assertEqual(set(result.as_dict()["sha256"]), {self.names[k] for k in auth.PAYLOADS})
         self.assertFalse(result.directory.exists())
+        # Their size is not limited by the CLI, which never fetches them.
+        item = self.release()
+        for asset in item["assets"]:
+            if asset["name"] in (self.names["launcher"], self.names["sources"]):
+                asset["size"] = auth.LIMITS["archive"] * 4
+        with auth.stage(item, self):
+            pass
 
-    def test_launcher_asset_and_checksum_must_agree(self):
-        # Listed but not signed.
-        self.files["launcher"] = b"Leptron Launcher image"
-        self.refuse("manifest")
-        # Signed but not listed.
-        self.sign_files()
-        release = self.release()
-        release["assets"] = [a for a in release["assets"] if a["name"] != self.names["launcher"]]
-        self.refuse("manifest", release)
-        # Only canonical order, and nothing else may be added.
+    def test_published_release_needs_all_four_payloads(self):
+        # Every asset is required: a release without the Launcher or the sources is malformed.
+        for kind in ("launcher", "sources"):
+            release = self.release()
+            release["assets"] = [a for a in release["assets"] if a["name"] != self.names[kind]]
+            self.refuse("malformed-response", release)
+        # The signed checksums must list all four, even when shorter lists are validly signed.
         lines = self.files["manifest"].splitlines(keepends=True)
-        for data in (lines[2] + lines[0] + lines[1], b"".join(lines) + lines[2],
-                     b"".join(lines[:2]) + lines[2].replace(b"Leptron-Launcher", b"Other-Launcher")):
-            self.files["manifest"] = data
-            self.files["signature"] = self.sign(self.first, data)
+        for data in (b"".join(lines[:2]), b"".join(lines[:3]), b"".join(lines[:2] + lines[3:])):
+            self.files.update(manifest=data, signature=self.sign(self.first, data))
             self.refuse("manifest")
+        # Only canonical order, and nothing else may be added.
+        for data in (lines[2] + lines[0] + lines[1] + lines[3], b"".join(lines[:2] + [lines[3], lines[2]]),
+                     b"".join(lines) + lines[2], b"".join(lines) + lines[3],
+                     b"".join(lines[:2]) + lines[2].replace(b"Leptron-Launcher", b"Other-Launcher") + lines[3],
+                     b"".join(lines[:3]) + lines[3].replace(b"-sources.tar.xz", b"-sources.tar.gz"),
+                     b"".join(lines[:3]) + lines[3].replace(b"leptron-", b"Leptron-Launcher-")):
+            self.files.update(manifest=data, signature=self.sign(self.first, data))
+            self.refuse("manifest")
+        self.assertNotIn("archive", self.requests)
+        # An unexpected extra asset is still refused.
+        release = self.release()
+        release["assets"].append(dict(release["assets"][0], name="leptron-%s.zip" % self.version))
+        self.refuse("malformed-response", release)
 
     def test_wrong_namespace_and_missing_signature(self):
         self.files["signature"] = self.sign(self.first, self.files["manifest"], "lepton-release")
@@ -158,7 +174,7 @@ class Authentication(HomeTestCase):
 
     def test_signed_but_malformed_manifests(self):
         valid = self.files["manifest"]
-        first, second = valid.splitlines(keepends=True)
+        first, second = valid.splitlines(keepends=True)[:2]
         for data in [first, first + first, second + first, valid + b"\n", valid + second,
                      valid.replace(b"  ", b" *"), valid.replace(b"leptron-", b"../leptron-"),
                      valid.replace(b"dev.25", b"dev.26"), b"\xff"]:
@@ -294,9 +310,14 @@ class Authentication(HomeTestCase):
             with mock.patch("sys.argv", args + ["--signing-key", str(self.first)]):
                 builder.main()
             self.assertFalse((out / self.names["launcher"]).exists())
-            self.files = {k: (out / name).read_bytes() for k, name in self.names.items() if k != "launcher"}
-            with auth.stage(self.release(), self) as result:
-                self.assertEqual(result.version, self.version)
+            self.assertFalse((out / self.names["sources"]).exists())
+            self.files = {k: (out / name).read_bytes() for k, name in self.names.items()
+                          if k not in ("launcher", "sources")}
+            # A CLI-only build is validly signed but internal: it cannot be a published release.
+            policy = trust.load()
+            sums = auth.authenticate_manifest(self.files["manifest"], self.files["signature"], self.names, policy)
+            self.assertEqual(len(sums), 2)
+            self.refuse("malformed-response")
             with mock.patch("sys.argv", args + ["--signing-key", str(self.second)]), self.assertRaises(releases.ReleaseError):
                 builder.main()
             with mock.patch("sys.argv", args):
@@ -327,22 +348,66 @@ class Authentication(HomeTestCase):
                 mock.patch.object(builder, "launcher_image", side_effect=image), \
                 contextlib.redirect_stdout(io.StringIO()), mock.patch("sys.argv", args):
             builder.main()
-        self.files = {k: (out / name).read_bytes() for k, name in self.names.items()}
+        self.files = {k: (out / name).read_bytes() for k, name in self.names.items() if k != "sources"}
+        self.assertFalse((out / self.names["sources"]).exists())
         # The image carries the CLI's own two-line checksums and a signature over exactly those.
         self.assertEqual(set(seen), {self.names[k] for k in ("archive", "installer", "manifest", "signature")})
         inner = seen[self.names["manifest"]]
         self.assertEqual(inner, b"".join(self.files["manifest"].splitlines(keepends=True)[:2]))
         trust.verify(inner, seen[self.names["signature"]], trust.bundled_keys(source), trust.RELEASE_NAMESPACE)
         self.assertEqual(seen[self.names["archive"]], self.files["archive"])
-        # The release lists and signs all three payloads, and the CLI accepts it.
+        # Without --sources the build lists and signs three payloads: internal only, never published.
         self.assertEqual(len(self.files["manifest"].splitlines()), 3)
+        self.assertNotIn("sources", self.files)
+        self.refuse("malformed-response")
+        # Release preparation adds the source archive as the fourth payload, and the CLI accepts that.
+        def archive(path, cache, version):
+            self.assertEqual(cache, self.work / "sources-cache")
+            path.write_bytes(b"sources of " + version.encode())
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+
+        with mock.patch.object(builder, "ROOT", source), mock.patch.object(builder, "extractor_files", return_value=[]), \
+                mock.patch.object(builder, "launcher_image", side_effect=image), \
+                mock.patch.object(builder, "source_archive", side_effect=archive), contextlib.redirect_stdout(io.StringIO()), \
+                mock.patch("sys.argv", args + ["--sources", str(self.work / "sources-cache")]):
+            builder.main()
+        self.files = {k: (out / name).read_bytes() for k, name in self.names.items()}
+        self.assertEqual([line.split()[1] for line in self.files["manifest"].decode().splitlines()],
+                         [self.names[k] for k in auth.PAYLOADS])
+        # The image still carries only the CLI's own two lines.
+        self.assertEqual(seen[self.names["manifest"]], b"".join(self.files["manifest"].splitlines(keepends=True)[:2]))
         with auth.stage(self.release(), self) as result:
             self.assertEqual(result.launcher_sha256, hashlib.sha256(self.files["launcher"]).hexdigest())
+            self.assertEqual(result.sources_sha256, hashlib.sha256(self.files["sources"]).hexdigest())
             self.assertNotIn("launcher", self.requests)
+            self.assertNotIn("sources", self.requests)
         # A CLI-only rebuild removes the stale image and signature.
         with mock.patch.object(builder, "ROOT", source), mock.patch.object(builder, "extractor_files", return_value=[]), \
                 contextlib.redirect_stdout(io.StringIO()), mock.patch("sys.argv", args[:5]):
             builder.main()
         self.assertFalse((out / self.names["launcher"]).exists())
+        self.assertFalse((out / self.names["sources"]).exists())
         self.assertFalse((out / self.names["signature"]).exists())
         self.assertEqual(len((out / self.names["manifest"]).read_bytes().splitlines()), 2)
+
+    def test_builder_sources_need_the_launcher_and_a_clean_checkout(self):
+        spec = importlib.util.spec_from_file_location("build_dist_sources", ROOT / "scripts/build-dist.py")
+        builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(builder)
+        args = ["build-dist.py", "--out", str(self.work / "out"), "--version", self.version,
+                "--sources", str(self.work / "cache")]
+        with mock.patch("sys.argv", args), self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+            builder.main()
+        source = self.work / "checkout"
+        source.mkdir()
+        git = ["git", "-C", str(source), "-c", "user.name=test", "-c", "user.email=test@invalid"]
+        subprocess.run(git + ["init", "-q"], check=True)
+        (source / "file").write_text("committed\n")
+        subprocess.run(git + ["add", "file"], check=True)
+        subprocess.run(git + ["commit", "-q", "-m", "test"], check=True)
+        (source / "untracked").write_text("not in the published source\n")
+        target = self.work / self.names["sources"]
+        with mock.patch.object(builder, "ROOT", source), self.assertRaises(SystemExit) as refused:
+            builder.source_archive(target, self.work / "cache", self.version)
+        self.assertIn("clean git checkout", str(refused.exception))
+        self.assertFalse(target.exists())

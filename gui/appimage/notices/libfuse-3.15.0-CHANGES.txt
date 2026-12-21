@@ -1,0 +1,28 @@
+libfuse 3.15.0: notice of modification
+
+The file lib/mount.c of libfuse 3.15.0 in this software was modified by
+the AppImage type2-runtime project (https://github.com/AppImage/type2-runtime).
+It is not modified by Leptron (Leptron's own changes: none).
+
+What changed:
+  The fusermount helper is no longer looked up as "fusermount3" in
+  FUSERMOUNT_DIR and PATH. Every call takes the program from the
+  FUSERMOUNT_PROG environment variable instead, and the process exits with
+  an error when it is not set (FUSERMOUNT_PROG_DEBUG prints the value). Two
+  error messages name $FUSERMOUNT_PROG instead of fusermount3.
+
+The change is the patch patches/libfuse/mount.c.diff of that project
+(SHA-256 1c7fd9e26717545a476b226b083a9f9d05676c180edbd71a04bbd8a73599dc44),
+shipped unchanged beside this notice and in the corresponding source.
+
+Dates of the change, as recorded in the project's git history:
+  2023-08-22  patch added: commit c9553b05938b
+              by probonopd, "Build patched libfuse3 to find more fusermount binaries (#11)"
+  2024-11-24  patch changed to its current content: commit f5636118e0d8
+              by TheAssassin, "Make FUSE require $FUSERMOUNT_PROG in env to be set"
+
+Source of these facts:
+  git history of patches/libfuse/mount.c.diff in AppImage/type2-runtime up
+  to fedfad51acc2860b2916a1eef32ba4a500ff31ef (GitHub commits API); author
+  names and dates as recorded by git; the patch at f5636118 is
+  byte-identical to the one at fedfad51.

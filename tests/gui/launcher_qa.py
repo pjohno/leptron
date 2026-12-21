@@ -2,17 +2,19 @@
 # Copyright (c) 2026 The Leptron contributors
 """Qualify Leptron Launcher's first run on a real desktop session, using disposable homes.
 
-    python3 -I tests/gui/launcher_qa.py [--work DIR] [--cache DIR]
+    python3 -I tests/gui/launcher_qa.py [--work DIR] [--cache DIR] [--sources-cache DIR]
     python3 -I tests/gui/launcher_qa.py --prepare DIR      # build host only
     python3 -I tests/gui/launcher_qa.py --prebuilt DIR     # any desktop
 
-Builds two signed releases (0.1.0-qa.1 and 0.1.0-qa.2) from a private copy of this
-checkout with a temporary key, checks their checksums, signatures and reproducibility,
+Builds two complete signed releases (0.1.0-qa.1 and 0.1.0-qa.2, each with its
+corresponding-source archive) from a private, committed copy of this checkout with a
+temporary key, checks their checksums, signatures, source archives and reproducibility,
 then runs the real AppImage directly (renamed and moved) and through its extracted
 AppRun, driving it with Linux accessibility. Each scenario uses a new home with no XDG
 overrides. Nothing outside the work folder is read or written apart from the session.
 Needs a Wayland or X11 session with AT-SPI, Python GI, OpenSSH, mksquashfs, the Rust/musl
-build environment and the hash-checked AppImage input cache.
+build environment, the hash-checked AppImage input cache and the hash-checked source
+cache of gui/appimage/sources.py.
 """
 import argparse
 import hashlib
@@ -22,6 +24,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 
@@ -32,8 +35,38 @@ from appimage import Atspi, Driver, tree, wait  # noqa: E402
 A, B = "0.1.0-qa.1", "0.1.0-qa.2"
 
 
-def build(work, cache):
-    """Two signed releases, A built twice to check reproducibility."""
+def published(version):
+    return sorted([f"leptron-{version}.tar.gz", f"leptron-{version}.install.sh",
+                   f"leptron-{version}.tar.gz.sha256", f"leptron-{version}.tar.gz.sha256.sig",
+                   f"Leptron-Launcher-{version}-x86_64.AppImage", f"leptron-{version}-sources.tar.xz"])
+
+
+def check_sources(path, version, commit):
+    """The source archive verifies against its own SHA256SUMS and holds the built commit."""
+    top = f"leptron-{version}-sources/"
+    sums, seen = None, {}
+    with tarfile.open(path, "r:xz") as archive:
+        for member in archive:
+            assert member.isfile() and member.name.startswith(top), member.name
+            data = archive.extractfile(member).read()
+            name = member.name[len(top):]
+            if name == "SHA256SUMS":
+                sums = data.decode()
+            else:
+                seen[name] = hashlib.sha256(data).hexdigest()
+            if name == "leptron-source.txt":
+                assert data.decode() == f"Leptron {version} source: commit {commit}\n", data
+    listed = dict(reversed(line.split("  ", 1)) for line in sums.splitlines())
+    assert listed == seen, set(listed) ^ set(seen)
+    for required in ("README.md", "sources.json", f"leptron-{version}-source.tar", "relink/rebuild-runtime.sh",
+                     "relink/replace-runtime.sh", "notices/libfuse-3.15.0-CHANGES.txt",
+                     "upstream/fuse-3.15.0.tar.xz", "upstream/qtbase-everywhere-src-6.11.3.tar.xz",
+                     "upstream/pyside-setup-everywhere-src-6.11.3.tar.xz"):
+        assert required in seen, required
+
+
+def build(work, cache, sources):
+    """Two complete signed releases, A built twice to check reproducibility."""
     source = work / "source"
     files = subprocess.check_output(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
                                     cwd=ROOT).split(b"\0")
@@ -46,21 +79,31 @@ def build(work, cache):
     subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
     public = key.with_suffix(".pub").read_text().split()[1]
     (source / "keys/leptron_allowed_signers").write_text(f"leptron-release ssh-ed25519 {public}\n")
+    # Release preparation needs a clean commit: the source archive holds exactly what was built.
+    git = ["git", "-C", str(source), "-c", "user.name=Launcher QA", "-c", "user.email=qa@invalid",
+           "-c", "commit.gpgsign=false"]
+    date = {"GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
+    subprocess.run(git + ["init", "-q"], check=True)
+    subprocess.run(git + ["add", "-A"], check=True)
+    subprocess.run(git + ["commit", "-q", "-m", "Launcher QA"], check=True, env=dict(os.environ, **date))
+    commit = subprocess.run(git + ["rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
     out = {}
     for version, folder in ((A, "a"), (A, "a-again"), (B, "b")):
         out[folder] = work / folder
         subprocess.run([sys.executable, "-I", "-B", str(source / "scripts/build-dist.py"), "--version", version,
                         "--out", str(out[folder]), "--signing-key", str(key), "--launcher",
-                        "--appimage-cache", str(cache), "--offline"], check=True, stdout=subprocess.DEVNULL)
+                        "--appimage-cache", str(cache), "--offline", "--sources", str(sources)],
+                       check=True, stdout=subprocess.DEVNULL)
     signers = work / "allowed_signers"
     signers.write_text(f"leptron-release ssh-ed25519 {public}\n")
     for folder, version in ((out["a"], A), (out["b"], B)):
         names = sorted(p.name for p in folder.iterdir())
-        assert names == sorted([f"leptron-{version}.tar.gz", f"leptron-{version}.install.sh",
-                                f"leptron-{version}.tar.gz.sha256", f"leptron-{version}.tar.gz.sha256.sig",
-                                f"Leptron-Launcher-{version}-x86_64.AppImage"]), names
+        assert names == published(version), names
         manifest = folder / f"leptron-{version}.tar.gz.sha256"
-        assert len(manifest.read_text().splitlines()) == 3
+        assert [line.split()[1] for line in manifest.read_text().splitlines()] == [
+            f"leptron-{version}.tar.gz", f"leptron-{version}.install.sh",
+            f"Leptron-Launcher-{version}-x86_64.AppImage", f"leptron-{version}-sources.tar.xz"]
+        check_sources(folder / f"leptron-{version}-sources.tar.xz", version, commit)
         subprocess.run(["sha256sum", "--quiet", "-c", manifest.name], cwd=folder, check=True)
         with manifest.open("rb") as data:
             subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(signers), "-I", "leptron-release",
@@ -68,7 +111,8 @@ def build(work, cache):
                            stdout=subprocess.DEVNULL)
     for path in out["a"].iterdir():
         assert path.read_bytes() == (out["a-again"] / path.name).read_bytes(), path.name
-    print("build: two signed releases verified, A reproducible", flush=True)
+    print("build: two complete signed releases verified (four payloads, source archives checked), "
+          "A reproducible including its source archive", flush=True)
     return out, signers
 
 
@@ -263,6 +307,8 @@ def cli_checks(work, releases, signers):
     record = json.loads((home / f".local/share/leptron/versions/{B}/INSTALL-RECORD.json").read_text())
     launcher = releases["b"] / f"Leptron-Launcher-{B}-x86_64.AppImage"
     assert record["launcher_sha256"] == hashlib.sha256(launcher.read_bytes()).hexdigest()
+    sources = releases["b"] / f"leptron-{B}-sources.tar.xz"
+    assert record["sources_sha256"] == hashlib.sha256(sources.read_bytes()).hexdigest()
     for expected in (A, B):
         script = home / ".local/share/leptron/current/install.sh"
         subprocess.run(["sh", str(script), "--rollback", "--json"], env=env, cwd="/", check=True,
@@ -275,13 +321,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--work", type=Path)
     parser.add_argument("--cache", type=Path, default=ROOT / "dist/appimage-inputs")
+    parser.add_argument("--sources-cache", type=Path, default=Path.home() / "leptron-launcher-sources",
+                        help="hash-checked source cache (gui/appimage/sources.py fetch)")
     parser.add_argument("--prepare", type=Path, help="only build and verify the releases into this new folder")
     parser.add_argument("--prebuilt", type=Path, help="use releases from --prepare (for hosts without Rust)")
     parser.add_argument("--cli-only", action="store_true", help="skip the desktop scenarios")
     args = parser.parse_args()
     if args.prepare:
         args.prepare.mkdir()
-        releases, signers = build(args.prepare, args.cache.resolve())
+        releases, signers = build(args.prepare, args.cache.resolve(), args.sources_cache.resolve())
         shutil.rmtree(args.prepare / "source")
         shutil.rmtree(args.prepare / "a-again")
         for key in args.prepare.glob("release-key*"):
@@ -297,7 +345,7 @@ def main():
             releases = {name: args.prebuilt.resolve() / name for name in ("a", "b")}
             signers = args.prebuilt.resolve() / "allowed_signers"
         else:
-            releases, signers = build(work, args.cache.resolve())
+            releases, signers = build(work, args.cache.resolve(), args.sources_cache.resolve())
         image = releases["a"] / f"Leptron-Launcher-{A}-x86_64.AppImage"
         print("image", image.stat().st_size, hashlib.sha256(image.read_bytes()).hexdigest(), flush=True)
         cli_checks(work, releases, signers)

@@ -24,8 +24,11 @@ Python 3.14.11, squashfs-tools 4.6.1 and libzstd 1.6.0. Use these versions
 for byte comparisons. No pip install, compiler, Qt SDK, root or FUSE needed.
 
 For a release, build through `sh scripts/build-dist.sh --launcher
---appimage-cache DIR` (see INSTALL.md). Building the image alone, as below,
-gives a development image without an embedded CLI or version.
+--appimage-cache DIR --sources SOURCES` (see INSTALL.md, "Preparing a
+release"), which also writes the release's corresponding-source archive
+`leptron-VERSION-sources.tar.xz`. Building the image alone, as below, gives an
+internal development image without an embedded CLI or version; it must not be
+redistributed.
 
 ```sh
 mkdir -p dist
@@ -42,9 +45,14 @@ licence texts shipped in the image's `licenses/` are the committed files in
 `notices/`, generated from the pinned sources in `sources.json`:
 
 ```sh
-python3 gui/appimage/sources.py fetch --cache SOURCES      # about 225 MB, verified
+python3 gui/appimage/sources.py fetch --cache SOURCES      # about 220 MB, verified
 python3 gui/appimage/sources.py notices --cache SOURCES --check
 ```
+
+When an input changes, update `sources.json` to the matching upstream
+sources (and its `modifications` entry if a patch to LGPL code changes),
+regenerate with `sources.py notices` and update `NOTICES.md` and
+`LICENSING.md` in the same change.
 The upstream continuous runtime URL can change. A mismatch stops the build.
 Recover the matching cached file or review and requalify a new pin. Never
 substitute the latest checksum automatically.
@@ -127,11 +135,12 @@ read-only inventory check. Avoid management actions on live installations.
 
 Leptron Launcher's first run, take-over consent, declined take-over, the
 extracted AppRun and the matching-CLI offer are qualified with disposable homes
-and two releases signed by a temporary key built from a private copy of the
-checkout (needs the Rust/musl environment and the input cache):
+and two complete releases (all four payloads, source archives included)
+signed by a temporary key, built from a private committed copy of the checkout
+(needs the Rust/musl environment, the input cache and the source cache):
 
 ```sh
-python3 -I tests/gui/launcher_qa.py --cache "$cache"
+python3 -I tests/gui/launcher_qa.py --cache "$cache" --sources-cache SOURCES
 ```
 
 Automated qualification uses host Python, PyGObject, AT-SPI 2, a working
@@ -164,6 +173,8 @@ See [LICENSING.md](LICENSING.md) for the inventory of the image, how each
 input was traced to its upstream build, the obligations, the replacement and
 relinking checks and the decisions still open before publication;
 [NOTICES.md](NOTICES.md) for the notice shipped in the image; and
-[SOURCES.md](SOURCES.md), the README of the per-version source bundle that
-`sources.py bundle` builds (with [relink/](relink/) for the AppImage runtime).
+[SOURCES.md](SOURCES.md), the README of the release's source archive
+`leptron-VERSION-sources.tar.xz` that `build-dist.py --sources` (through
+`sources.py bundle`) builds, with [relink/](relink/) for the AppImage runtime
+and the tested Qt build environment.
 Recheck all of them whenever an input in `inputs.sha256` changes.

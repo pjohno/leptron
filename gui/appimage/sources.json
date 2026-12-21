@@ -397,5 +397,47 @@
    "sha256": "7344ccab938fb86eb3eb437f1caa11c99ceca58c475b31458d3ab04cce2e2388",
    "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/5c2ddf18f193dafdd25ae7391d96c7e30766eecd/main/zstd/APKBUILD"
   }
- ]
+ ],
+ "modifications": [
+  {
+   "component": "libfuse 3.15.0",
+   "file": "lib/mount.c",
+   "patch": "patches/libfuse/mount.c.diff",
+   "patch_sha256": "1c7fd9e26717545a476b226b083a9f9d05676c180edbd71a04bbd8a73599dc44",
+   "by": "the AppImage type2-runtime project (https://github.com/AppImage/type2-runtime)",
+   "description": "The fusermount helper is no longer looked up as \"fusermount3\" in FUSERMOUNT_DIR and PATH. Every call takes the program from the FUSERMOUNT_PROG environment variable instead, and the process exits with an error when it is not set (FUSERMOUNT_PROG_DEBUG prints the value). Two error messages name $FUSERMOUNT_PROG instead of fusermount3.",
+   "history": [
+    {
+     "commit": "c9553b05938b22849ac3255ac923bf8e775ce539",
+     "author_date": "2023-08-22T23:07:26Z",
+     "author": "probonopd",
+     "summary": "Build patched libfuse3 to find more fusermount binaries (#11)",
+     "change": "patch added"
+    },
+    {
+     "commit": "f5636118e0d8645e7f572771b5ac98b6da931f95",
+     "author_date": "2024-11-24T16:28:34Z",
+     "author": "TheAssassin",
+     "summary": "Make FUSE require $FUSERMOUNT_PROG in env to be set",
+     "change": "patch changed to its current content"
+    }
+   ],
+   "history_source": "git history of patches/libfuse/mount.c.diff in AppImage/type2-runtime up to fedfad51acc2860b2916a1eef32ba4a500ff31ef (GitHub commits API); author names and dates as recorded by git; the patch at f5636118 is byte-identical to the one at fedfad51",
+   "leptron_changes": "none"
+  }
+ ],
+ "runtime_build": {
+  "ci_run": "https://github.com/AppImage/type2-runtime/actions/runs/39320578745",
+  "ci_job": "https://github.com/AppImage/type2-runtime/actions/runs/39320578745/job/118293253809",
+  "log_available_until": "about 2027-01-17 (GitHub's 90-day log retention)",
+  "packages": {
+   "zlib-static": "1.3.2-r1",
+   "zstd-static": "1.5.6-r2",
+   "musl-dev": "1.2.5-r11",
+   "mimalloc2-dev": "2.1.7-r0",
+   "clang19": "19.1.4"
+  },
+  "status": "inferred from Alpine aports 3.21-stable history at the build date and the binary's version constants; not yet confirmed by the CI log",
+  "log_sha256": null
+ }
 }

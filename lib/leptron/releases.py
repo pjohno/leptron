@@ -254,8 +254,8 @@ def parse_manifest(text, names, optional=()):
         sums[match.group(2)] = match.group(1)
     required = {names["archive"], names["installer"]}
     if not required <= set(sums) <= required | set(optional):
-        raise ReleaseError("manifest", "The release's checksum file does not list exactly the archive and "
-                           "the installer.")
+        raise ReleaseError("manifest", "The release's checksum file does not list exactly the archive, the "
+                           "installer and only the expected release files.")
     return sums
 
 

@@ -20,6 +20,12 @@ import unittest
 BASE, STABLE, NEXT, BAD = "1.0.0", "1.1.0", "1.2.0-rc.1", "1.3.0"
 API = "/repos/pjohno/leptron/releases?per_page=100"
 SUFFIXES = (".tar.gz", ".install.sh", ".tar.gz.sha256", ".tar.gz.sha256.sig")
+
+
+def published_names(version):
+    """Every asset of a published release: the CLI files, Leptron Launcher and the source archive."""
+    return ["leptron-" + version + suffix for suffix in SUFFIXES] + [
+        f"Leptron-Launcher-{version}-x86_64.AppImage", f"leptron-{version}-sources.tar.xz"]
 BUNDLE = None
 
 
@@ -44,6 +50,16 @@ def prepare(out):
             subprocess.run([sys.executable, "-I", "-B", tree / "scripts/build-dist.py", "--out", out,
                             "--version", version, "--signing-key", keys[int(version != BASE)]],
                            check=True, stdout=subprocess.DEVNULL)
+            # Complete the release with a synthetic Launcher and source archive, which the CLI only lists.
+            manifest = out / f"leptron-{version}.tar.gz.sha256"
+            data = manifest.read_bytes()
+            for name in published_names(version)[4:]:
+                (out / name).write_bytes(b"synthetic " + name.encode())
+                data += f"{hashlib.sha256((out / name).read_bytes()).hexdigest()}  {name}\n".encode()
+            manifest.write_bytes(data)
+            (out / (manifest.name + ".sig")).write_bytes(subprocess.check_output(
+                ["ssh-keygen", "-q", "-Y", "sign", "-n", "leptron-release", "-f", keys[int(version != BASE)]],
+                input=data))
 
         (out / "revoked.sig").write_bytes(subprocess.check_output(
             ["ssh-keygen", "-q", "-Y", "sign", "-n", "leptron-release", "-f", keys[0]],
@@ -129,8 +145,7 @@ class SelfLifecycle(unittest.TestCase):
         items, routes = [], {}
         for index, version in enumerate(versions, 1):
             assets = []
-            for i, suffix in enumerate(SUFFIXES, 1):
-                name = "leptron-" + version + suffix
+            for i, name in enumerate(published_names(version), 1):
                 path = f"/pjohno/leptron/releases/download/v{version}/{name}"
                 routes[path] = (self.bundle / name).read_bytes()
                 assets.append(dict(id=index * 10 + i, name=name, state="uploaded", size=len(routes[path]),
@@ -236,9 +251,10 @@ self_trust.advance((root / 'policy').read_bytes(), (root / 'policy.sig').read_by
         self.assertEqual(status["rollback_reason"], "signature-invalid")
         self.assertEqual(self.run_cli("rollback", "--dry-run", code=3)["reason"], "signature-invalid")
         items = self.feed(NEXT)
-        name = items[0]["assets"][-1]["name"]
+        asset = next(a for a in items[0]["assets"] if a["name"].endswith(".sha256.sig"))
+        name = asset["name"]
         sig = (self.bundle / "revoked.sig").read_bytes()
-        items[0]["assets"][-1]["size"] = len(sig)
+        asset["size"] = len(sig)
         self.server.routes[API] = json.dumps(items).encode()
         self.server.routes[f"/pjohno/leptron/releases/download/v{NEXT}/{name}"] = sig
         self.assertEqual(self.run_cli("update", "--prereleases", "--dry-run", code=3)["reason"],

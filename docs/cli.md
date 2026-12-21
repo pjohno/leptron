@@ -315,12 +315,14 @@ while leaving the inventory readable.
 Both network commands default to stable releases, even when only prereleases
 exist. `--prereleases` includes both for that invocation. Drafts are ignored.
 Published tags must have the form `vVERSION` with a matching prerelease flag.
-The uploaded assets must be `leptron-VERSION.tar.gz`, its `.sha256`
-and `.sha256.sig` sidecars and `leptron-VERSION.install.sh`, and may include
-`Leptron-Launcher-VERSION-x86_64.AppImage`. Nothing else is accepted. The
-filenames omit the tag's leading v. The signed `.sha256` lists the archive,
-the installer and, exactly when the release has it, the AppImage, in that
-order. Self-update checks that line but never downloads the AppImage. Both commands return `repository`, `prereleases`
+The uploaded assets must be exactly `leptron-VERSION.tar.gz`, its `.sha256`
+and `.sha256.sig` sidecars, `leptron-VERSION.install.sh`,
+`Leptron-Launcher-VERSION-x86_64.AppImage` and `leptron-VERSION-sources.tar.xz`.
+Nothing else is accepted, and nothing may be missing. The filenames omit the
+tag's leading v. The signed `.sha256` lists the archive, the installer, the
+AppImage and the source archive, in that order. Self-update checks those lines
+and records the AppImage's and the source archive's checksums, but never
+downloads either. Both commands return `repository`, `prereleases`
 and `authentication: "not-checked"`. A listed signature is only GitHub metadata.
 
 Success returns exit 0 and `status: "ok"`, including empty results and available

@@ -32,8 +32,9 @@ PLUGINS = (
 LIBS = ("Core", "Gui", "Widgets", "DBus", "Svg", "XcbQpa", "WaylandClient")
 # Where each published version's corresponding sources live (never the
 # pjohno/leptron releases, whose assets self-update checks strictly).
-SOURCES_URL = "https://github.com/pjohno/leptron-sources/releases/tag/v{version}"
-SOURCES_ASSET = "Leptron-Launcher-{version}-sources.tar"
+# The corresponding source is published in the same release as the image (self_releases.sources_name).
+SOURCES_URL = "https://github.com/pjohno/leptron/releases/tag/v{version}"
+SOURCES_ASSET = "leptron-{version}-sources.tar.xz"
 
 
 def fetch(cache, offline):
@@ -84,11 +85,12 @@ def include_python(name):
 def notices_text(version):
     """NOTICES.md with the corresponding-source location of this version."""
     if version:
-        where = (f"for version {version} it is published as `{SOURCES_ASSET.format(version=version)}` at\n"
-                 f"{SOURCES_URL.format(version=version)}")
+        where = (f"for version {version} it is the file `{SOURCES_ASSET.format(version=version)}` in the same\n"
+                 f"release as this image, {SOURCES_URL.format(version=version)}")
     else:
-        where = ("this development image has no version, so no source bundle is published for it;\n"
-                 "build one with gui/appimage/sources.py in the Leptron source repository")
+        where = ("this development image has no version. It is for internal testing only and must\n"
+                 "not be redistributed, so no source archive is published for it; build one with\n"
+                 "gui/appimage/sources.py in the Leptron source repository")
     return (HERE / "NOTICES.md").read_text().replace("@SOURCES@", where)
 
 

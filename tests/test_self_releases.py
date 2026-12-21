@@ -14,12 +14,14 @@ from leptron import cli, releases, self_releases as own
 
 
 def published(version):
-    base = f"https://github.com/pjohno/leptron/releases/download/v{version}/leptron-{version}"
+    base = f"https://github.com/pjohno/leptron/releases/download/v{version}/"
     return {"tag_name": "v" + version, "draft": False, "prerelease": "-" in version,
             "published_at": "2026-12-19T00:00:00Z",
-            "assets": [{"name": "leptron-" + version + suffix, "state": "uploaded", "size": 123,
-                        "browser_download_url": base + suffix}
-                       for suffix in (".tar.gz", ".tar.gz.sha256", ".tar.gz.sha256.sig", ".install.sh")]}
+            "assets": [{"name": name, "state": "uploaded", "size": 123, "browser_download_url": base + name}
+                       for name in (f"leptron-{version}.tar.gz", f"leptron-{version}.tar.gz.sha256",
+                                    f"leptron-{version}.tar.gz.sha256.sig", f"leptron-{version}.install.sh",
+                                    f"Leptron-Launcher-{version}-x86_64.AppImage",
+                                    f"leptron-{version}-sources.tar.xz")]}
 
 
 class SelfReleases(HomeTestCase):
@@ -124,7 +126,9 @@ class SelfReleases(HomeTestCase):
         assets = item["assets"]
         wrong = [None, {}, dict(item, tag_name="v01.0.0"), dict(item, prerelease=True),
                  dict(item, published_at="yesterday"), dict(item, assets=None),
-                 dict(item, assets=assets[:-1]), dict(item, assets=assets + assets[:1]),
+                 dict(item, assets=assets[:-1]), dict(item, assets=assets[:-2] + assets[-1:]),
+                 dict(item, assets=assets + assets[:1]),
+                 dict(item, assets=assets + [dict(assets[-1], name="leptron-1.0.0-sources.tar.gz")]),
                  dict(item, assets=[dict(assets[0], browser_download_url=releases.API)] + assets[1:]),
                  dict(item, assets=[dict(assets[0], size=0)] + assets[1:]),
                  dict(item, assets=[dict(assets[0], state="new")] + assets[1:])]

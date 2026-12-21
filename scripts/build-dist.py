@@ -7,8 +7,15 @@ leptron-VERSION.install.sh and optionally a detached OpenSSH .sha256.sig.
 With --launcher it also builds Leptron-Launcher-VERSION-x86_64.AppImage. The
 image carries the exact archive and installer built here, with their own
 two-line checksum file and signature, so its first-run installation is
-verified like a manual one. The release's checksum file then lists all
-three payloads (archive, installer, Launcher) and is signed last.
+verified like a manual one.
+
+With --sources (release preparation, needs --launcher and a clean git
+checkout) it also writes leptron-VERSION-sources.tar.xz, the corresponding
+source of the image's components and of Leptron at HEAD. The release's
+checksum file lists the payloads in order (archive, installer, Launcher,
+sources) and is signed last. Every published release, including alpha,
+beta and release-candidate builds, needs all four; builds without --sources
+are for internal testing only.
 
 The archive holds leptron-VERSION/ with the program (bin/, lib/) including a static native APK reader, its
 documents and MANIFEST.sha256. It is reproducible: entries are sorted,
@@ -202,6 +209,25 @@ def launcher_image(path, args, version, embedded):
         raise
 
 
+def source_archive(path, cache, version):
+    """Write the corresponding-source archive of a release build and return its sha256."""
+    dirty = subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain", "--untracked-files=all"],
+                           check=True, capture_output=True, text=True).stdout
+    if dirty:
+        raise SystemExit("build-dist: --sources needs a clean git checkout, so that the published "
+                         "source is exactly what was built:\n" + dirty)
+    spec = importlib.util.spec_from_file_location("leptron_sources", ROOT / "gui/appimage/sources.py")
+    sources = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sources)
+    if sources.bundle_name(version) != path.name:
+        raise SystemExit("build-dist: source archive names disagree")
+    try:
+        return sources.bundle(cache, version, path, "HEAD")
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out", default=str(ROOT / "dist"), help="output folder (default: dist/)")
@@ -210,9 +236,14 @@ def main():
     parser.add_argument("--launcher", action="store_true", help="also build Leptron Launcher's AppImage")
     parser.add_argument("--appimage-cache", type=Path, help="hash-checked AppImage inputs (with --launcher)")
     parser.add_argument("--offline", action="store_true", help="use only the AppImage input cache")
+    parser.add_argument("--sources", type=Path, metavar="CACHE",
+                        help="release preparation: also write the corresponding-source archive from the "
+                             "hash-checked source cache of gui/appimage/sources.py (needs --launcher)")
     args = parser.parse_args()
     if args.launcher != bool(args.appimage_cache):
         parser.error("--launcher needs --appimage-cache DIR, and the cache is used only with --launcher")
+    if args.sources and not args.launcher:
+        parser.error("--sources needs --launcher: the source archive belongs to the Launcher's release")
     version = args.version or (ROOT / "VERSION").read_text(encoding="utf-8").strip()
     names = self_releases.asset_names(version)
     if args.signing_key and args.signing_key.resolve().is_relative_to(ROOT):
@@ -227,9 +258,9 @@ def main():
     script_data = installer(version, digest).encode("utf-8")
     sums = {archive.name: digest, script.name: hashlib.sha256(script_data).hexdigest()}
     checksums = self_auth.manifest_bytes(names, sums)
-    launcher = out / names["launcher"]
-    # A rebuild must never leave an older signature or Launcher beside new bytes.
-    for path in (signature, launcher):
+    launcher, source = out / names["launcher"], out / names["sources"]
+    # A rebuild must never leave an older signature, Launcher or source archive beside new bytes.
+    for path in (signature, launcher, source):
         if path.is_symlink():
             parser.error(f"refusing to write through a link: {path}")
         path.unlink(missing_ok=True)
@@ -239,6 +270,8 @@ def main():
         if inner:
             embedded.append((signature.name, inner))
         sums[launcher.name] = launcher_image(launcher, args, version, embedded)
+        if args.sources:
+            sums[source.name] = source_archive(source, args.sources, version)
         checksums = self_auth.manifest_bytes(names, sums)
     signed = sign(checksums, args.signing_key) if args.signing_key else None
     for path, content in ((archive, data), (script, script_data), (manifest, checksums)):
@@ -249,6 +282,11 @@ def main():
     print("{}\n{}\n{}".format(archive, manifest, script))
     if args.launcher:
         print(launcher)
+    if args.sources:
+        print(source)
+    elif args.signing_key:
+        print("note: no source archive (--sources); this signed build is for internal testing only",
+              file=sys.stderr)
     if signed:
         signature.write_bytes(signed)
         print(signature)

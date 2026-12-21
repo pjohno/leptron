@@ -4,18 +4,25 @@ Leptron installs for one user, needs Python 3.9 or newer on x86_64 Linux, and
 runs before any Lepton Runtime is installed. It installs no system packages and needs no
 root access.
 
-A signed release has five files: the CLI's archive and installer, Leptron
-Launcher's AppImage, and one signed checksum file covering all three. Local
-development builds omit the signature by default, and a CLI-only build has no
-AppImage (its checksum file then lists only the archive and installer).
+A published release has six files: the CLI's archive and installer, Leptron
+Launcher's AppImage, the corresponding source of the Launcher's bundled
+components, and one signed checksum file covering all four, with its
+signature. Every published build, including alpha, beta and release-candidate
+prereleases, has all six.
 
 | File | Purpose |
 |---|---|
 | `leptron-VERSION.tar.gz` | The program |
 | `leptron-VERSION.install.sh` | The installer. It knows the archive's checksum and refuses any other archive |
 | `Leptron-Launcher-VERSION-x86_64.AppImage` | Leptron Launcher, the desktop interface, with this exact archive and installer inside |
-| `leptron-VERSION.tar.gz.sha256` | SHA256 of the archive, installer and AppImage, in that order (`sha256sum -c` reads it) |
+| `leptron-VERSION-sources.tar.xz` | Corresponding source: the exact source of Qt, PySide6, Shiboken6, libfuse, the AppImage runtime, Python and the other components in the AppImage, their build scripts and configuration, relinking instructions, the licence notices and Leptron's own source |
+| `leptron-VERSION.tar.gz.sha256` | SHA256 of the archive, installer, AppImage and source archive, in that order (`sha256sum -c` reads it) |
 | `leptron-VERSION.tar.gz.sha256.sig` | Detached OpenSSH signature of that checksum file |
+
+Internal development builds may omit the signature, the source archive, or
+both the source archive and the AppImage; their checksum file then lists only
+the files the build has, in the same order. They are for testing and must
+not be redistributed. `leptron self update` accepts only complete releases.
 
 Install either package. The CLI works on its own. Leptron Launcher offers to
 install its matching CLI on first run, through this same installer: see
@@ -172,19 +179,39 @@ sha256sum -c dist/leptron-VERSION.tar.gz.sha256   # run inside dist/
 The build is reproducible: the same source, toolchain, inputs and key give
 byte-identical files. See `gui/appimage/README.md` for the image itself.
 
-Each published Launcher has a corresponding-source bundle,
-`Leptron-Launcher-VERSION-sources.tar`, hosted outside this repository's
-releases (the image's `NOTICES.md` names the place). Build it from the same
-commit after the release, with a second cache for the source archives:
+### Preparing a release
+
+A build that will be published, including any alpha, beta or release
+candidate, must carry its corresponding source. Build it with `--sources`
+and a second hash-checked cache for the source archives, from a clean,
+committed checkout (the archive contains Leptron's source at `HEAD`):
 
 ```sh
-python3 gui/appimage/sources.py bundle --cache ~/leptron-launcher-sources \
-    --version VERSION --out Leptron-Launcher-VERSION-sources.tar
+python3 gui/appimage/sources.py fetch --cache ~/leptron-launcher-sources        # first time: about 220 MB
+python3 gui/appimage/sources.py notices --cache ~/leptron-launcher-sources --check
+git status --short                                                               # must print nothing
+sh scripts/build-dist.sh --launcher --appimage-cache ~/leptron-appimage-inputs \
+    --sources ~/leptron-launcher-sources --signing-key RELEASE-KEY
+( cd dist && sha256sum -c leptron-VERSION.tar.gz.sha256 )
 ```
 
-Never attach it, or anything else, to this repository's releases:
-`leptron self update` rejects releases with unexpected files. See
-`gui/appimage/LICENSING.md`.
+This writes `dist/leptron-VERSION-sources.tar.xz` and lists it as the
+fourth line of the signed checksum file. Build twice and compare: the source
+archive's tar is byte-for-byte reproducible, and its xz compression is too
+with the same liblzma version. Publish all six files together in the
+release `vVERSION` of `pjohno/leptron` and keep the source archive for as long
+as the release exists. Add nothing else: `leptron self update` rejects
+releases with missing or unexpected files.
+
+When a bundled component changes (a new wheel, CPython, runtime or Qt
+version), update `gui/appimage/inputs.sha256`, then `gui/appimage/sources.json`
+with the matching upstream sources, run `sources.py fetch` and
+`sources.py notices` to regenerate `gui/appimage/notices/`, and update
+`NOTICES.md` and `gui/appimage/LICENSING.md`. The tests check that the
+notices, the source list and the release names agree.
+
+Day-to-day development builds need no `--sources`; such builds are internal
+only (see the start of this file).
 
 ## Release signing and trust (development)
 
@@ -247,8 +274,10 @@ chmod +x Leptron-Launcher-VERSION-x86_64.AppImage
 ```
 
 Its licences and notices are in the image (`--appimage-extract`, then
-`NOTICES.md` and `licenses/`), and its corresponding source is published
-separately, as `NOTICES.md` says.
+`NOTICES.md` and `licenses/`), and its corresponding source is
+`leptron-VERSION-sources.tar.xz` in the same release, as `NOTICES.md` says.
+To run the Launcher with modified Qt, PySide6, Shiboken6 or libfuse
+libraries, follow the source archive's `README.md`; no signing key is needed.
 
 It does not depend on its file name, its folder or an AppImage manager.
 Moving, replacing or deleting it leaves the installed CLI, Lepton Runtimes,
@@ -276,6 +305,7 @@ shows both versions and offers to install the CLI carried in the Launcher.
 
 [Gear Lever](https://gearlever.mijorus.it/) can place the AppImage, add a
 menu entry and check GitHub for updates. Use repository `pjohno/leptron` and
-the release file pattern `Leptron-Launcher-*-x86_64.AppImage`. Leptron needs no
+the release file pattern `Leptron-Launcher-*-x86_64.AppImage`, which matches
+only the AppImage, not the source archive or the CLI files. Leptron needs no
 AppImage manager. A manager does not check Leptron's signature: to verify a
 download yourself, check it against the signed checksum file.

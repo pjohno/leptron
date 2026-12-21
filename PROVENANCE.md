@@ -66,7 +66,7 @@ from this list.
 | `tests/test_runtime_client.py` | Original | MIT, The Leptron contributors |
 | `tests/test_runtime_install.py` | Original | MIT, The Leptron contributors |
 | `gui/` | Original optional Qt Widgets frontend and development launcher. | MIT, The Leptron contributors |
-| `gui/appimage/notices/` | Third-party licence texts and notices shipped in Leptron Launcher's `licenses/`: copied unchanged, or for the Qt and CPython acknowledgements assembled verbatim, from the archives pinned in `gui/appimage/sources.json` by `gui/appimage/sources.py`. | Each file's own licence (see `gui/appimage/LICENSING.md`) |
+| `gui/appimage/notices/` | Third-party licence texts and notices shipped in Leptron Launcher's `licenses/`: copied unchanged, or for the Qt and CPython acknowledgements assembled verbatim, from the archives pinned in `gui/appimage/sources.json` by `gui/appimage/sources.py`. `libfuse-3.15.0-CHANGES.txt` is written by `sources.py` from the upstream facts recorded in `sources.json`. | Each file's own licence (see `gui/appimage/LICENSING.md`); the change notice MIT |
 | `tests/gui/` | Original isolated frontend and CLI adapter tests. | MIT, The Leptron contributors |
 | `tests/test_self_contained.py` | Original | MIT, The Leptron contributors |
 | `tests/test_terms.py` | Original | MIT, The Leptron contributors |
