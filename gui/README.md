@@ -1,6 +1,8 @@
-# Leptron development GUI
+# Leptron Launcher
 
-See the [experimental AppImage build and test procedure](appimage/README.md).
+Leptron Launcher is the desktop interface for the Leptron CLI. Users get it as
+`Leptron-Launcher-VERSION-x86_64.AppImage`; see the
+[AppImage build and test procedure](appimage/README.md).
 
 From a standalone checkout with PySide6 Qt Widgets available to Python, run
 
@@ -8,8 +10,8 @@ From a standalone checkout with PySide6 Qt Widgets available to Python, run
 python3 gui/leptron-gui
 ```
 
-The default CLI is the trusted command at `~/.local/bin/leptron`. Use
-`--cli ./bin/leptron` for the unmanaged source CLI. Keep the managed link
+The default CLI is the managed installation, else the trusted command at
+`~/.local/bin/leptron`. Use `--cli ./bin/leptron` for the unmanaged source CLI. Keep the managed link
 path when testing activation so a restart follows the new version. Hover
 over the CLI version to see its path. The frontend is the development
 source checkout and has no separate release version.

@@ -1,8 +1,20 @@
-# Experimental x86_64 GUI AppImage
+# Leptron Launcher AppImage (x86_64)
 
-For internal qualification only. Keep using the independent CLI installer.
-The image carries neither the CLI nor a Lepton Runtime. The existing
+Leptron Launcher is the desktop interface, published as
+`Leptron-Launcher-VERSION-x86_64.AppImage` beside the CLI. A release image
+built by `scripts/build-dist.py --launcher` carries that release's exact CLI
+archive and installer in `cli/`, with the CLI's own two-line checksum file and,
+when signed, a signature over exactly those two lines. On first run, when no
+CLI answers, the Launcher offers **Install Leptron** and runs that installer on
+that archive. See [INSTALL.md](../../INSTALL.md#leptron-launcher) for users.
+The image never carries a Lepton Runtime. The existing
 [source and private venv workflow](../README.md) remains available.
+
+The image contains `leptron-launcher.desktop` (Name, Icon, `X-AppImage-Version`),
+the matching icon and `.DirIcon`, and AppStream metadata in
+`usr/share/metainfo/leptron-launcher.appdata.xml`, so AppImage managers such as
+Gear Lever can integrate it. Nothing depends on the image's file name or folder,
+and Leptron never writes a desktop entry for it.
 
 ## Build from the standalone repository root
 
@@ -10,6 +22,10 @@ Use Python 3.11+ with HTTPS trust roots, tar/gzip and ZIP support, and
 mksquashfs with Zstandard. The reference build used Fedora 44 x86_64,
 Python 3.14.11, squashfs-tools 4.6.1 and libzstd 1.6.0. Use these versions
 for byte comparisons. No pip install, compiler, Qt SDK, root or FUSE needed.
+
+For a release, build through `sh scripts/build-dist.sh --launcher
+--appimage-cache DIR` (see INSTALL.md). Building the image alone, as below,
+gives a development image without an embedded CLI or version.
 
 ```sh
 mkdir -p dist
@@ -35,7 +51,7 @@ plugins support those bindings. No pip, Qt Designer, QML or WebEngine.
 Recheck imports, plugin loading and licences on every dependency change.
 SquashFS uses fixed timestamps, ownership, modes and compression parameters.
 The Type 2 runtime executes AppRun directly. The embedded desktop file is
-metadata only. No desktop menu entry is installed.
+metadata for AppImage managers. Leptron installs no menu entry for the image.
 
 ## Run
 
@@ -53,8 +69,12 @@ chmod +x ./Leptron.AppImage
 ./Leptron.AppImage
 ```
 
-Use the default trusted ~/.local/bin/leptron link. An explicit --cli path
-is supported for development. The private interpreter starts with -I -S -B.
+Without --cli the Launcher uses the managed installation
+(`~/.local/share/leptron/current/bin/leptron`) when present, otherwise
+`~/.local/bin/leptron`, and offers its carried CLI only in that case. An
+explicit --cli path is supported for development and disables the offers.
+The first-run installer runs as `/bin/sh` with only HOME, the XDG data, state
+and config paths, the locale and the default PATH, like self-update's handoff. The private interpreter starts with -I -S -B.
 qt.conf and relative library paths locate bundled plugins and libraries.
 The GUI reads the portal palette through a Qt argument. It never prepends
 the mount to PATH or LD_LIBRARY_PATH. Boot removes AppImage variables
@@ -97,6 +117,15 @@ continues and management stays locked. Restart, check 1.1.0, preview and
 confirm rollback, restart and verify 1.0.0. Close normally. Repeat with
 the extracted AppRun. Separately open the image without a fixture for a
 read-only inventory check. Avoid management actions on live installations.
+
+Leptron Launcher's first run, take-over consent, declined take-over, the
+extracted AppRun and the matching-CLI offer are qualified with disposable homes
+and two releases signed by a temporary key built from a private copy of the
+checkout (needs the Rust/musl environment and the input cache):
+
+```sh
+python3 -I tests/gui/launcher_qa.py --cache "$cache"
+```
 
 Automated qualification uses host Python, PyGObject, AT-SPI 2, a working
 accessibility bus and readable same-user /proc. These are test tools.

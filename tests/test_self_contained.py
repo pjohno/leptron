@@ -69,6 +69,8 @@ class SelfContained(unittest.TestCase):
             allowed = STDLIB | OWN
             if path == ROOT / "tests/gui/appimage.py":
                 allowed |= {"gi"}  # External Linux accessibility test driver only.
+            if path == ROOT / "tests/gui/launcher_qa.py":
+                allowed |= {"appimage"}  # Reuses that driver.
             if path.relative_to(ROOT).parts[0] == "gui" or path.is_relative_to(ROOT / "tests/gui"):
                 allowed |= {"PySide6", "leptron_gui"}
             for node in ast.walk(tree):

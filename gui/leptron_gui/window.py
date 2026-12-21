@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 
 from .applications import Applications
 from .client import Query
+from .launcher import InstallPage
 from .library import LibrarySetup
 from .management import Management, label
 from .runtimes import Runtimes
@@ -21,7 +22,7 @@ def loading_page():
     page = QWidget()
     layout = QVBoxLayout(page)
     layout.addStretch()
-    layout.addWidget(label("Starting Leptron", True), alignment=Qt.AlignmentFlag.AlignHCenter)
+    layout.addWidget(label("Starting Leptron Launcher", True), alignment=Qt.AlignmentFlag.AlignHCenter)
     progress = QProgressBar()
     progress.setRange(0, 0)
     progress.setMaximumWidth(320)
@@ -34,9 +35,12 @@ def loading_page():
 
 
 class Window(QMainWindow):
-    def __init__(self, cli):
+    def __init__(self, cli, release=None):
         super().__init__()
-        self.setWindowTitle("Leptron")
+        # release: the CLI carried in the AppImage, offered only when no --cli was given.
+        self.release = release
+        self.cli_version = None
+        self.setWindowTitle("Leptron Launcher")
         self.resize(min(820, self.screen().availableGeometry().width() - 32), 460)
         artwork = Path(__file__).resolve().parents[2] / "extra/artwork"
         theme = "dark" if self.palette().window().color().lightness() < 128 else "light"
@@ -56,15 +60,19 @@ class Window(QMainWindow):
         self.pages = QStackedWidget()
         right.addWidget(self.pages)
         self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
+        # Assistive technologies select an entry without moving the current row: follow them too.
+        self.nav.itemSelectionChanged.connect(self.follow_selection)
 
         self.management = Management(self, cli, icon)
-        # Applications slot: loading, first-run Library choice, then the Library itself.
+        # Applications slot: loading, first-run CLI and Library choices, then the Library itself.
         self.home = QStackedWidget()
         self.loading = loading_page()
         self.setup = LibrarySetup(self, cli)
         self.apps = Applications(self, cli)
-        for page in (self.loading, self.setup, self.apps):
-            self.home.addWidget(page)
+        self.first_run = InstallPage(self, release) if release else None
+        for page in (self.loading, self.setup, self.apps, self.first_run):
+            if page:
+                self.home.addWidget(page)
         self.pages.addWidget(self.home)
         self.version = self.management.version
 
@@ -85,7 +93,9 @@ class Window(QMainWindow):
             query.completed.connect(lambda data, error, key=kind: self.show_shortcuts(key, data, error))
             self.queries.append(query)
         self.jobs = [*self.queries, self.apps.job, self.apps.play.lookup, self.apps.play.sessions,
-                     self.management.job, self.runtimes.job, self.setup.job]
+                     self.management.job, self.management.installer, self.runtimes.job, self.setup.job]
+        if self.first_run:
+            self.jobs.append(self.first_run.job)
         self.queries[0].completed.connect(self.show_version)
         self.queries[1].completed.connect(self.show_inventory)
         self.queries[2].completed.connect(self.show_apps)
@@ -95,10 +105,19 @@ class Window(QMainWindow):
         self.library = None
         self.reload(starting=True)
 
+    def installing(self):
+        return bool((self.first_run and self.first_run.phase) or self.management.installer.busy)
+
+    def follow_selection(self):
+        rows = [self.nav.row(item) for item in self.nav.selectedItems()]
+        if rows and rows[0] != self.nav.currentRow():
+            self.nav.setCurrentRow(rows[0])
+
     def reload(self, starting=False):
         if (self.management.locked or self.management.phase or self.runtimes.phase or self.apps.phase
-                or self.setup.phase):
+                or self.setup.phase or self.installing()):
             return
+        self.cli_version = None
         if starting:
             self.home.setCurrentWidget(self.loading)
         self.library = None
@@ -123,7 +142,11 @@ class Window(QMainWindow):
 
     def present(self):
         unconfigured = bool(self.library and self.library.get("state") == "unconfigured")
-        if self.setup.phase or (unconfigured and not self.apps.phase):
+        if self.first_run and (self.first_run.phase or not self.cli_version):
+            # No usable CLI: offer the one this Launcher carries before anything else.
+            self.home.setCurrentWidget(self.first_run)
+            self.nav.setCurrentRow(0)
+        elif self.setup.phase or (unconfigured and not self.apps.phase):
             self.home.setCurrentWidget(self.setup)
         else:
             self.home.setCurrentWidget(self.apps)
@@ -136,9 +159,14 @@ class Window(QMainWindow):
         self.settled()
 
     def show_version(self, version, error):
+        self.cli_version = None if error else version
         if not self.management.info:
             self.version.setText(error or f"CLI version {version}")
         self.settled()
+
+    def installed(self):
+        """The first-run installation succeeded: start again with the installed CLI."""
+        self.management.relaunch()
 
     def show_shortcuts(self, kind, data, error):
         self.apps.shortcuts.inventory(kind, data, error)
@@ -161,9 +189,13 @@ class Window(QMainWindow):
             event.ignore()
             self.nav.setCurrentRow(1)
             return
-        if self.apps.phase or self.setup.phase:
+        if self.apps.phase or self.setup.phase or (self.first_run and self.first_run.phase):
             event.ignore()
             self.nav.setCurrentRow(0)
+            return
+        if self.management.installer.busy:
+            event.ignore()
+            self.nav.setCurrentRow(2)
             return
         if self.management.phase in ("execute", "confirm"):
             event.ignore()

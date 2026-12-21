@@ -23,7 +23,7 @@ def drive(work):
     from leptron_gui.window import Window
 
     app = QApplication([])
-    app.setApplicationName("Leptron")
+    app.setApplicationName("Leptron Launcher")
     window = Window(str(Path.home() / ".local/bin/leptron"))
     window.show()
     page = window.management

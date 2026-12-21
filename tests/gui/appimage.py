@@ -122,9 +122,9 @@ class Driver:
         # while the signed installer runs. Normal close must be ignored.
         close = self.find("Close", True)
         assert close and close.do_action(0)
-        wait(lambda: self.find("Restart Leptron to use"), "activation", 60)
+        wait(lambda: self.find("Restart Leptron Launcher to use"), "activation", 60)
         assert not self.find("Refresh", True)
-        self.click("Restart Leptron")
+        self.click("Restart Leptron Launcher")
         self.ready(target)
         print("restart", target, flush=True)
 

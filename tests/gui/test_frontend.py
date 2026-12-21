@@ -92,7 +92,7 @@ else:
         w = self.window()
         self.assertFalse(w.refresh.isEnabled())
         self.assertIn("Loading", w.version.text())
-        self.assertEqual(w.windowTitle(), "Leptron")
+        self.assertEqual(w.windowTitle(), "Leptron Launcher")
         self.assertEqual([w.nav.item(i).text() for i in range(w.nav.count())], ["Applications", "Runtimes", "Leptron"])
         self.assertEqual(w.pages.currentWidget(), w.home)
         self.assertEqual(w.home.currentWidget(), w.loading)
@@ -743,6 +743,143 @@ emit(operation=op, digest='a'*64, active_version=target, previous_version='2.0',
         page.quit.click()
         self.assertFalse(page.host.isVisible())
 
+
+    def fake_release(self, root, version="9.9.9", signed=False, code=0, reply=None):
+        """A Launcher image's cli/ folder whose installer only records its arguments and replies."""
+        folder = Path(root) / "cli"
+        folder.mkdir(parents=True)
+        log = Path(root) / "installer-args"
+        reply = reply or dict(product="leptron", operation="install", status="ok", state="installed",
+                              recovery_required=False, active_version=version, message="Installed.")
+        (folder / f"leptron-{version}.tar.gz").write_bytes(b"archive")
+        (folder / f"leptron-{version}.tar.gz.sha256").write_text("checksums\n")
+        if signed:
+            (folder / f"leptron-{version}.tar.gz.sha256.sig").write_text("signature\n")
+        (folder / f"leptron-{version}.install.sh").write_text(
+            f"printf '%s\\n' \"$PATH\" \"$@\" > '{log}'\necho '{json.dumps(reply)}'\nexit {code}\n")
+        (folder / "release.json").write_text(json.dumps({"format": 1, "version": version}))
+        from leptron_gui import launcher
+        release = launcher.embedded(root)
+        self.assertEqual(release["version"], version)
+        return release, log
+
+    def accept_dialogs(self):
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QMessageBox
+        clicked = patch.object(QMessageBox, "clickedButton",
+                               lambda box: next(b for b in box.buttons()
+                                                if box.buttonRole(b) == QMessageBox.ButtonRole.AcceptRole))
+        execute = patch.object(QMessageBox, "exec", lambda box: 0)
+        for item in (clicked, execute):
+            item.start()
+            self.addCleanup(item.stop)
+
+    def test_first_run_installs_the_carried_cli_only_after_confirmation(self):
+        from unittest.mock import patch
+        home = self.private_home()
+        release, log = self.fake_release(home / "image")
+        w = Window(str(home / "missing-cli"), release)
+        self.addCleanup(w.close)
+        w.show()
+        page = w.first_run
+        wait_until(lambda: w.home.currentWidget() == page and page.install.isEnabled())
+        self.assertFalse(page.take_over.isVisible())
+        self.assertIn("development build", page.trust.text())
+        self.assertFalse(log.exists())
+        with patch.object(w.management, "relaunch") as relaunch:
+            self.accept_dialogs()
+            page.install.click()
+            self.assertFalse(w.refresh.isEnabled())
+            wait_until(lambda: relaunch.called)
+        args = log.read_text().splitlines()
+        self.assertEqual(args[0], os.defpath)
+        self.assertEqual(args[1:], ["--json", str(release["archive"])])
+
+    def test_first_run_take_over_needs_consent_and_signed_copy_enrols_once(self):
+        from unittest.mock import patch
+        home = self.private_home()
+        runtime = home / ".local/share/lepton/tool"
+        (runtime / "compat_tool/tools").mkdir(parents=True)
+        (runtime / "lepton-runtime").write_text("")
+        (runtime / "compat_tool/tools/leptron").write_text("")
+        (home / ".local/bin").mkdir(parents=True)
+        (home / ".local/bin/leptron").symlink_to(runtime / "compat_tool/tools/leptron")
+        release, log = self.fake_release(home / "image", signed=True)
+        w = Window(str(home / ".local/bin/leptron"), release)
+        self.addCleanup(w.close)
+        w.show()
+        page = w.first_run
+        wait_until(lambda: w.home.currentWidget() == page and page.install.isEnabled())
+        self.assertTrue(page.take_over.isVisible())
+        self.assertFalse(page.take_over.isChecked())
+        self.assertIn("Lepton Runtime", page.owner.text())
+        self.assertIn("signed", page.trust.text())
+        page.take_over.setChecked(True)
+        with patch.object(w.management, "relaunch") as relaunch:
+            self.accept_dialogs()
+            page.install.click()
+            wait_until(lambda: relaunch.called)
+        self.assertEqual(log.read_text().splitlines()[1:],
+                         ["--json", "--bootstrap-trust", "--take-over-command", str(release["archive"])])
+        # A home that already has release trust keeps its own policy: no bootstrap.
+        from leptron_gui import launcher
+        (home / ".local/share/leptron").mkdir(parents=True)
+        (home / ".local/share/leptron/trust-required").write_text("1\n")
+        self.assertEqual(launcher.install_args(release, False), [str(release["installer"]), "--json",
+                                                                 str(release["archive"])])
+
+    def test_first_run_refusal_stays_on_the_page(self):
+        from unittest.mock import patch
+        home = self.private_home()
+        reply = dict(product="leptron", operation="install", status="refused", reason="refused",
+                     message="leptron installer: A trusted installation requires a signed checksum manifest.")
+        release, log = self.fake_release(home / "image", code=3, reply=reply)
+        w = Window(str(home / "missing-cli"), release)
+        self.addCleanup(w.close)
+        w.show()
+        page = w.first_run
+        wait_until(lambda: w.home.currentWidget() == page and page.install.isEnabled())
+        with patch.object(w.management, "relaunch") as relaunch:
+            self.accept_dialogs()
+            page.install.click()
+            wait_until(lambda: page.install.isEnabled())
+            self.assertFalse(relaunch.called)
+        self.assertIn("requires a signed checksum manifest", page.message.text())
+        self.assertEqual(w.home.currentWidget(), page)
+
+    def test_launcher_offers_its_matching_cli_when_versions_differ(self):
+        home = self.private_home()
+        release, log = self.fake_release(home / "image")
+        w = Window(str(ROOT / "bin/leptron"), release)
+        self.addCleanup(w.close)
+        w.show()
+        wait_until(w.refresh.isEnabled)
+        m = w.management
+        self.assertNotEqual(w.home.currentWidget(), w.first_run)
+        self.assertTrue(m.matching.isVisibleTo(m))
+        self.assertIn("9.9.9", m.mismatch.text())
+        self.accept_dialogs()
+        m.match.click()
+        wait_until(lambda: m.locked)
+        self.assertTrue(m.restart.isVisibleTo(m))
+        self.assertIn("matching CLI", m.message.text())
+        self.assertEqual(log.read_text().splitlines()[1:], ["--json", str(release["archive"])])
+        self.assertFalse(w.refresh.isEnabled())
+
+    def test_launcher_without_a_carried_cli_or_with_the_same_version(self):
+        w = self.window(ROOT / "bin/leptron")
+        wait_until(w.refresh.isEnabled)
+        self.assertIsNone(w.first_run)
+        self.assertFalse(w.management.matching.isVisibleTo(w.management))
+        home = self.private_home()
+        version = (ROOT / "VERSION").read_text().strip()
+        release, _ = self.fake_release(home / "image", version=version)
+        w = Window(str(ROOT / "bin/leptron"), release)
+        self.addCleanup(w.close)
+        w.show()
+        wait_until(w.refresh.isEnabled)
+        self.assertFalse(w.management.matching.isVisibleTo(w.management))
+        self.assertNotEqual(w.home.currentWidget(), w.first_run)
 
 if __name__ == "__main__":
     unittest.main()
