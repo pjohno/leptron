@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Leptron contributors
 """Display existing launchers and review the native CLI's shortcut plans."""
-from PySide6.QtWidgets import QHBoxLayout, QPushButton, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QInputDialog, QPushButton, QWidget
 
 
 class Shortcuts(QWidget):
@@ -52,6 +52,20 @@ class Shortcuts(QWidget):
                 return
             args.extend(["--runtime", selected[0]])
         self.page.preview(args)
+
+    def choose_account(self, data):
+        """The Steam account ID the person picks from a steam-account refusal,
+        or None when they cancel. The CLI never guesses between accounts."""
+        details = data["data"]
+        ids, labels = details["accounts"], details.get("account_labels") or details["accounts"]
+        if (not isinstance(ids, list) or len(ids) < 2 or not isinstance(labels, list) or len(labels) != len(ids)
+                or not all(isinstance(i, str) and i.isdigit() for i in ids)
+                or not all(isinstance(label, str) and label for label in labels)):
+            raise ValueError
+        label, ok = QInputDialog.getItem(self, self.buttons["steam"].text(),
+                                         "This computer's Steam has several accounts.\n"
+                                         "Which Steam account should get the shortcut?", labels, 0, False)
+        return ids[labels.index(label)] if ok and label in labels else None
 
     def review(self, data):
         kind, operation, package = self.page.args[:3]

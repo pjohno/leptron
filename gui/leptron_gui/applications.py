@@ -300,6 +300,14 @@ class Applications(QWidget):
                     # No checked removal applies. Preview the unverified deletion instead (decision 193).
                     self.preview(["profile", "remove", self.profiles.pending[1]["package"], "canonical", "--unverified"])
                     return
+                if (not executing and self.args[:2] == ["steam", "add"] and "--steam-account" not in self.args
+                        and data["reason"] == "steam-account"):
+                    account = self.shortcuts.choose_account(data)
+                    if account is None:
+                        self.finish("Cancelled. No application was changed.")
+                    else:
+                        self.preview([*self.args, "--steam-account", account])
+                    return
                 self.finish(self.refusal_text(data))
                 return
             if executing:

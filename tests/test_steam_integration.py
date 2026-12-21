@@ -71,6 +71,25 @@ class SteamIntegration(SteamHome):
         # Leptron itself never stops Steam: the process is still there.
         self.assertTrue((self.proc / "4242/comm").is_file())
 
+    def test_several_accounts_are_named_for_a_caller_that_must_ask(self):
+        from leptron import steam_shortcuts as shortcuts
+        second = self.steam / "userdata/87654321"
+        (second / "config").mkdir(parents=True)
+        steam_id = str(shortcuts.STEAM_ID64_BASE + 87654321)
+        (self.steam / "config/loginusers.vdf").write_text(
+            '"users"\n{\n\t"' + steam_id + '"\n\t{\n\t\t"PersonaName"\t\t"Bob"\n\t}\n}\n')
+        code, out, err = self.main("--json", "steam", "add", "com.example.game", "--runtime", "0.5.0-dev.41",
+                                   "--dry-run")
+        self.assertEqual(code, 3, out + err)
+        data = json.loads(out)
+        self.assertEqual(data["reason"], "steam-account")
+        self.assertEqual(data["data"]["accounts"], ["12345678", "87654321"])
+        self.assertEqual(data["data"]["account_labels"], ["Steam account ID 12345678", "Bob (account ID 87654321)"])
+        code, out, err = self.main("--json", "steam", "add", "com.example.game", "--runtime", "0.5.0-dev.41",
+                                   "--dry-run", "--steam-account", "87654321")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("87654321", json.loads(out)["account"])
+
     def test_an_apk_file_outside_the_library(self):
         from leptron import steam_shortcuts as shortcuts
         game = self.work / "Downloads/game.apk"

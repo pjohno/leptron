@@ -345,6 +345,35 @@ else:
             self.assertTrue(page.host.refresh.isEnabled())
             self.assertEqual(start.call_count, 3)
 
+    def test_add_to_steam_asks_which_account_when_steam_has_several(self):
+        from unittest.mock import patch
+        page = self.catalogue()
+        args = ["steam", "add", "org.example.game", "--runtime", "/r"]
+        accounts = dict(accounts=["11", "22"], account_labels=["Alice (account ID 11)", "Bob (account ID 22)"])
+        refusal = dict(status="refused", reason="steam-account", message="Choose one", data=accounts)
+        with patch.object(page.job, "start") as start:
+            page.preview(args)
+            start.assert_called_with(app_args=[*args, "--dry-run"])
+            with patch("leptron_gui.shortcuts.QInputDialog.getItem", return_value=("Bob (account ID 22)", True)) as ask:
+                page.received(refusal, "")
+            self.assertEqual(ask.call_args.args[3], accounts["account_labels"])
+            chosen = [*args, "--steam-account", "22"]
+            start.assert_called_with(app_args=[*chosen, "--dry-run"])
+            self.assertEqual(page.args, chosen)
+            # A refusal after an explicit choice is only reported; it never asks again.
+            with patch("leptron_gui.shortcuts.QInputDialog.getItem") as ask:
+                page.received(dict(refusal, message="Account gone"), "")
+            ask.assert_not_called()
+            self.assertIn("Account gone", page.message.text())
+            page.preview(args)
+            with patch("leptron_gui.shortcuts.QInputDialog.getItem", return_value=("", False)):
+                page.received(refusal, "")
+            self.assertIn("Cancelled", page.message.text())
+            page.preview(args)
+            page.received(dict(refusal, data=dict(accounts=["11"], account_labels=["x"])), "")
+            self.assertIn("changed", page.message.text())
+            self.assertEqual(start.call_count, 4)
+
     def test_uninstall_only_reviews_current_keep_data_plan(self):
         from unittest.mock import patch
         page = self.catalogue()

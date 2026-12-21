@@ -104,7 +104,8 @@ def select_user(steam, requested=None, ask=None):
                    if requested in (user.name, name) or os.path.realpath(requested) == str(user.resolve())]
         if len(matches) != 1:
             raise SteamError("steam-account", "Choose one of these Steam accounts with --steam-account: {}.".format(
-                "; ".join(account_text(u, n) for u, n in accounts)), accounts=[u.name for u, _ in accounts])
+                "; ".join(account_text(u, n) for u, n in accounts)), accounts=[u.name for u, _ in accounts],
+                account_labels=[account_text(u, n) for u, n in accounts])
         return matches[0]
     if len(accounts) == 1:
         return accounts[0]
@@ -113,7 +114,8 @@ def select_user(steam, requested=None, ask=None):
         if index is not None:
             return accounts[index]
     raise SteamError("steam-account", "This Steam has several accounts. Choose one with --steam-account: {}.".format(
-        "; ".join(account_text(u, n) for u, n in accounts)), accounts=[u.name for u, _ in accounts])
+        "; ".join(account_text(u, n) for u, n in accounts)), accounts=[u.name for u, _ in accounts],
+        account_labels=[account_text(u, n) for u, n in accounts])
 
 
 # ---------------------------------------------------------------- binary VDF (shortcuts.vdf)
