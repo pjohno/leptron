@@ -1,0 +1,95 @@
+# Leptron Launcher
+
+Leptron Launcher is Leptron's desktop app. It does everything through the
+installed `leptron` command, so the Launcher and the command line always agree.
+It has three pages: **Applications**, **Runtimes** and **Leptron**.
+
+<!-- Screenshot: the main window, Applications page -->
+
+## Getting it
+
+Download `Leptron-Launcher-VERSION-x86_64.AppImage` from
+[GitHub Releases](https://github.com/pjohno/leptron/releases), make it
+executable (in Dolphin: Properties > Permissions > **Is executable**) and run
+it. It is a normal AppImage for x86_64 desktops with glibc 2.34 or newer, and
+works without an AppImage manager.
+
+Moving, replacing or deleting the AppImage changes nothing else: Steam and menu
+shortcuts run the installed `leptron` command, never the AppImage. To update
+the Launcher, download and run a newer AppImage.
+
+[Gear Lever](https://gearlever.mijorus.it/) can place it, add a menu entry and
+check for updates: use repository `pjohno/leptron` and the file pattern
+`Leptron-Launcher-*-x86_64.AppImage`.
+
+## First run
+
+1. **Install Leptron.** If the `leptron` command isn't installed yet, the
+   Launcher explains what it will do and offers **Install Leptron**. It
+   installs the copy carried inside the AppImage, for your user only. Your
+   Android Library, Lepton Runtimes, App Profiles and Steam aren't changed.
+2. **Android Library.** Choose **Select an existing Android Library…** or
+   **Create a new Android Library…**. The Library is the folder that holds your
+   apps and their data. It needs a Linux filesystem such as ext4 (how SteamOS
+   formats SD cards).
+
+<!-- Screenshot: first run, Install Leptron -->
+<!-- Screenshot: first run, Android Library choice -->
+
+## Applications
+
+The list shows the apps in the Library, their versions and their Runtimes.
+
+- **Import application**: choose an APK, APKM or XAPK. Check the package ID,
+  version, signature and Library, then confirm. A failed signature check blocks
+  the import. Only use **Import unverified** for files you trust. Android
+  installs the app the first time it starts.
+- **▶ Play**: select a compatible Runtime, then Play. The Runtime is remembered
+  for the app once Android has started. **Stop** asks the running app to close
+  cleanly.
+- **Add to Steam** / **Remove from Steam**: exit Steam first. Adding uses the
+  selected Runtime and shows the Steam account for you to check. Removing can
+  affect several accounts, and keeps the app's data.
+- **Add to menu** / **Remove from menu**: a desktop menu entry for the app.
+- **Update application**: choose a newer APK, APKM or XAPK. Check the version
+  and signer, then confirm. Android installs the update at the next Play.
+- **Uninstall**: removes the app from the Library. Its data is kept under
+  **Saved data**.
+- **Saved data**: each App Profile and backup, with its size. **Delete…**
+  permanently removes only the data you reviewed.
+
+<!-- Screenshot: Applications page with an app selected -->
+
+Use **Refresh** after changes made outside the Launcher. If a change's outcome
+is uncertain, wait for any activity to finish, then Refresh.
+
+## Runtimes
+
+Lists the installed Lepton Runtimes, their versions and where they are. Hover
+over a version to see its folder.
+
+- **Install runtime**: fetches the list of releases (**Include prereleases**
+  shows more). Choose a version and an install location; **Steam** is offered
+  when Steam is installed. **Download and review** downloads the release and
+  checks its signature; check the version, folder and Steam registration, then
+  choose **Install**. A new version installs beside the existing ones.
+- **Remove**: checks the selected Runtime and asks you to confirm.
+
+Restart Steam after installing or removing a Runtime, so it sees the change.
+
+<!-- Screenshot: Install runtime dialog -->
+
+## Leptron
+
+Shows the versions of the Launcher and of the installed `leptron` command.
+
+- **Check for updates**, then **Update**: shows the new version for you to
+  confirm. **Include prereleases** needs a fresh check.
+- **Roll back**: returns to the previous version kept on this computer.
+- **Install the matching CLI**: installs the `leptron` command carried in this
+  Launcher, if it differs from the installed one.
+- **Recheck installation**: reads the installation again after an interrupted
+  change.
+
+After an update, choose **Restart Leptron Launcher**. If an update was
+interrupted, see [INSTALL.md](../INSTALL.md) for recovery.

@@ -23,8 +23,10 @@ from this list.
 | `VERSION` | Original | MIT, The Leptron contributors |
 | `bin/leptron` | Original | MIT, The Leptron contributors |
 | `docs/cli.md` | Original | MIT, The Leptron contributors |
+| `docs/launcher.md` | Original | MIT, The Leptron contributors |
 | `docs/layout.md` | Original | MIT, The Leptron contributors |
 | `docs/runtime-interface.md` | Original | MIT, The Leptron contributors |
+| `docs/steam-deck.md` | Original | MIT, The Leptron contributors |
 | `keys/allowed_signers` | The Lepton release public key, copied unchanged from Lepton's `compat_tool/release-keys/allowed_signers` (lepton-x86_64, commit 9f12237); the comment lines are new | n/a (public key); comments MIT, The Leptron contributors |
 | `keys/leptron_allowed_signers` | Original empty standalone signing configuration. | MIT, The Leptron contributors |
 | `lib/leptron/__init__.py` | Original | MIT, The Leptron contributors |
