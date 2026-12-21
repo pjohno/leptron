@@ -172,6 +172,20 @@ sha256sum -c dist/leptron-VERSION.tar.gz.sha256   # run inside dist/
 The build is reproducible: the same source, toolchain, inputs and key give
 byte-identical files. See `gui/appimage/README.md` for the image itself.
 
+Each published Launcher has a corresponding-source bundle,
+`Leptron-Launcher-VERSION-sources.tar`, hosted outside this repository's
+releases (the image's `NOTICES.md` names the place). Build it from the same
+commit after the release, with a second cache for the source archives:
+
+```sh
+python3 gui/appimage/sources.py bundle --cache ~/leptron-launcher-sources \
+    --version VERSION --out Leptron-Launcher-VERSION-sources.tar
+```
+
+Never attach it, or anything else, to this repository's releases:
+`leptron self update` rejects releases with unexpected files. See
+`gui/appimage/LICENSING.md`.
+
 ## Release signing and trust (development)
 
 The builder accepts `--signing-key PATH` for an external OpenSSH Ed25519
@@ -231,6 +245,10 @@ run it:
 chmod +x Leptron-Launcher-VERSION-x86_64.AppImage
 ./Leptron-Launcher-VERSION-x86_64.AppImage
 ```
+
+Its licences and notices are in the image (`--appimage-extract`, then
+`NOTICES.md` and `licenses/`), and its corresponding source is published
+separately, as `NOTICES.md` says.
 
 It does not depend on its file name, its folder or an AppImage manager.
 Moving, replacing or deleting it leaves the installed CLI, Lepton Runtimes,

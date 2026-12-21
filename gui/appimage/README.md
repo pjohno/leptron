@@ -37,7 +37,14 @@ sha256sum dist/Leptron.AppImage
 ```
 
 Use new output names. Retain the verified cache alongside the source revision.
-Each entry in inputs.sha256 pins a URL and digest, including notices.
+Each entry in inputs.sha256 pins a binary input's URL and digest. The
+licence texts shipped in the image's `licenses/` are the committed files in
+`notices/`, generated from the pinned sources in `sources.json`:
+
+```sh
+python3 gui/appimage/sources.py fetch --cache SOURCES      # about 225 MB, verified
+python3 gui/appimage/sources.py notices --cache SOURCES --check
+```
 The upstream continuous runtime URL can change. A mismatch stops the build.
 Recover the matching cached file or review and requalify a new pin. Never
 substitute the latest checksum automatically.
@@ -153,7 +160,10 @@ on a build machine with the documented musl toolchain.
 
 ## Redistribution review
 
-See [LICENSING.md](LICENSING.md) for the complete inventory of the image,
-the corresponding-source list and the items still outstanding before
-publication, and [NOTICES.md](NOTICES.md) for the notice shipped in the
-image. Recheck both whenever an input in `inputs.sha256` changes.
+See [LICENSING.md](LICENSING.md) for the inventory of the image, how each
+input was traced to its upstream build, the obligations, the replacement and
+relinking checks and the decisions still open before publication;
+[NOTICES.md](NOTICES.md) for the notice shipped in the image; and
+[SOURCES.md](SOURCES.md), the README of the per-version source bundle that
+`sources.py bundle` builds (with [relink/](relink/) for the AppImage runtime).
+Recheck all of them whenever an input in `inputs.sha256` changes.
