@@ -153,14 +153,7 @@ on a build machine with the documented musl toolchain.
 
 ## Redistribution review
 
-See [NOTICES.md](NOTICES.md) and the extracted licences. Keep this internal.
-Before distribution, inventory the exact linked dependencies of the
-standalone Python build and Qt binaries, retain PSF, Unicode and all
-third-party notices, verify each plugin's licence and supply the matching
-Qt, PySide and Shiboken sources, patches and build instructions under the
-[LGPL terms](https://www.qt.io/development/open-source-lgpl-obligations).
-Preserve replacement and debugging rights and test modified-library loading.
-The runtime's MIT notice also lists statically linked musl, libfuse,
-squashfuse, zstd and zlib. Obtain exact notices, corresponding sources and
-relinkable materials as required, especially for LGPL libfuse. Upstream
-links and wheel metadata alone do not discharge these obligations.
+See [LICENSING.md](LICENSING.md) for the complete inventory of the image,
+the corresponding-source list and the items still outstanding before
+publication, and [NOTICES.md](NOTICES.md) for the notice shipped in the
+image. Recheck both whenever an input in `inputs.sha256` changes.
