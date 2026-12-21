@@ -26,11 +26,11 @@ def require_ok(result):
 
 
 def session_runtime(capability, wanted=None):
+    found = discovery.discover()
     if wanted and discovery.looks_like_path(wanted):
         tool = str(Path(wanted).expanduser().resolve())
-        desc = runtime.describe(tool)
+        entries = [entry for entry in found["runtimes"] if entry["root"] == tool]
     else:
-        found = discovery.discover()
         if wanted:
             entry, problem = discovery.choose(wanted, found)
             if problem:
@@ -42,6 +42,12 @@ def session_runtime(capability, wanted=None):
         if not entries:
             raise transactions.Refusal("runtime-unavailable", "Install or select a compatible Lepton Runtime.")
         tool = entries[0]["root"]
+    # Discovery's description is checked against the Runtime's files, so a
+    # ready entry needs no second describe; anything else is asked directly.
+    ready = [entry for entry in entries if entry["state"] == "ready" and entry.get("describe")]
+    if ready:
+        desc = runtime.outcome(tool, "ok", source="runtime", exit_code=0, result=ready[0]["describe"])
+    else:
         desc = runtime.describe(tool)
     require_ok(desc)
     problem = runtime.require(desc, capability)
@@ -209,9 +215,9 @@ def launch(args, apply=False):
     if expected is not None:
         if expected != launch_token(chosen, current, candidate, tool, desc):
             raise transactions.Refusal("plan-changed", "The application or Runtime changed. Refresh before playing.")
+        # The Runtime's own launch checks the App Profile and offers any
+        # migration it needs, as it does for Steam.
         transactions.ensure_selected(chosen)
-        require_ok(runtime.call(tool, ["check", "--library", chosen[0], "--package", package,
-                                       "--profile", chosen[0] / fmt.PROFILES / package], 90))
     entry, problem = runtime.entry_point(tool)
     if problem:
         raise RuntimeFailure(problem)
@@ -294,7 +300,16 @@ def sharing(args):
     with transactions.locked(chosen, package, write=action != "show") as root:
         directory, config, _ = fmt.load_app(root, package)
         value = fmt.share_config(config)
-        if action != "show":
+        if action == "media":
+            kept = [item for item in value.get("defaults") or [] if item.partition(":")[0] not in fmt.MEDIA]
+            defaults = kept + (list(fmt.MEDIA) if args.state == "on" else [])
+            value = {key: item for key, item in value.items() if key != "defaults"}
+            if defaults:
+                value["defaults"] = defaults
+            if value != config.get("shared_folders", {}):
+                transactions.ensure_selected(chosen)
+                fmt.atomic_json(directory / "config.json", dict(config, shared_folders=value))
+        elif action != "show":
             original = value.get("custom", [])
             custom = [item for item in original if item["name"].casefold() != args.name.casefold()]
             if action == "share":
@@ -310,7 +325,8 @@ def sharing(args):
             if value != config.get("shared_folders", {}):
                 transactions.ensure_selected(chosen)
                 fmt.atomic_json(directory / "config.json", dict(config, shared_folders=value))
-    return {"package": package, "shared_folders": value, "preferred_runtime": preference(config)}
+    return {"package": package, "shared_folders": value, "media_shared": fmt.media_shared(value),
+            "preferred_runtime": preference(config)}
 
 
 def library_overlap(first, second):
@@ -351,8 +367,10 @@ def profile_details(args, result):
     root = chosen[0]
     if result["library"] != {"path": str(root), "id": chosen[1]}:
         raise transactions.Refusal("library-changed", "Refresh the selected Library.")
-    if not args.kept:
+    if getattr(args, "other", False) and not args.kept:
         result = with_other_data(args, result)
+    else:
+        result["other_searched"] = False
     base = root / fmt.PROFILES
     for row in result["profiles"]:
         if row["kind"] not in ("canonical", "retained"):
@@ -955,7 +973,7 @@ def with_other_data(args, result):
             return result
         rows += [dict(row, package=package, kind="other", profile=row["path"],
                       state="present" if row.get("exists") else "gone") for row in found[1]]
-    return dict(result, profiles=rows)
+    return dict(result, profiles=rows, other_searched=True)
 
 
 # ---------------------------------------------------------------- Desktop menu (2g.3)

@@ -2,7 +2,9 @@
 # Copyright (c) 2026 The Leptron contributors
 """Asynchronous JSON adapter for the independent native CLI."""
 import json
+import os
 import re
+from pathlib import Path
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTemporaryDir, QTimer, Signal
 
@@ -99,6 +101,24 @@ def decode(query, output, code, digest=None):
     return reply
 
 
+def seed(cache):
+    """Start the window's private cache from the person's Runtime descriptions.
+    Leptron checks each one against the Runtime's files before using it, and
+    the window never writes the person's own cache."""
+    base = os.environ.get("XDG_CACHE_HOME", "")
+    source = (Path(base) if os.path.isabs(base) else Path.home() / ".cache") / "leptron/runtimes.json"
+    try:
+        with open(source, "rb") as handle:
+            data = handle.read(LIMIT * 4 + 1)
+        if len(data) > LIMIT * 4:
+            return
+        folder = Path(cache.path()) / "leptron"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        (folder / "runtimes.json").write_bytes(data)
+    except OSError:
+        pass   # without it, Runtimes are described once more
+
+
 class Query(QObject):
     completed = Signal(object, str)
 
@@ -117,6 +137,7 @@ class Query(QObject):
         self.timer.timeout.connect(lambda: self.abort("Leptron timed out."))
         self.busy = False
         self.digest = None
+        self.extra = []
 
     def start(self, operation=None, prereleases=False, digest=None, runtime_args=None, app_args=None):
         if self.busy:
@@ -136,7 +157,7 @@ class Query(QObject):
                 args.extend(["--yes", "--expect", digest] if digest else ["--dry-run"])
             args.append("--json")
         else:
-            args = COMMANDS[self.query]
+            args = COMMANDS[self.query] + self.extra
         self.digest = digest
         if not self.cache.isValid():
             self.completed.emit(None, "Cannot create a temporary discovery cache.")

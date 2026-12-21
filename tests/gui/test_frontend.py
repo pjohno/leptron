@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from PySide6.QtCore import QEventLoop, QTimer
+from PySide6.QtCore import QEventLoop, Qt, QTimer
 from PySide6.QtWidgets import QApplication
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -195,7 +195,13 @@ else:
         return Path(home.name)
 
     def test_startup_shares_one_private_cache(self):
+        person = Path(self.home.name) / ".cache/leptron/runtimes.json"
+        person.parent.mkdir(parents=True, exist_ok=True)
+        person.write_text('{"schema": 1, "runtimes": {}}')
+        self.addCleanup(person.unlink)
         w = self.window(ROOT / "bin/leptron")
+        # Seeded from the person's cache, which the window never writes.
+        self.assertEqual((Path(w.cache.path()) / "leptron/runtimes.json").read_text(), person.read_text())
         self.assertEqual(w.home.currentWidget(), w.loading)
         self.assertFalse(w.refresh.isEnabled())
         paths = {job.cache.path() for job in w.jobs}
@@ -363,6 +369,15 @@ else:
         rows = [dict(tool_id="a", root="/a", version="1", place="standalone", launch_token="1"*64),
                 dict(tool_id="b", root="/b", version="2", place="steam", launch_token="2"*64),
                 dict(tool_id="old", root="/old", version="0", place="steam")]
+        play.populate(dict(application=app, runtimes=rows + [dict(
+            tool_id="c", root="/c", version="3", place="steam", launch_token="3"*64,
+            app_profile=dict(status="refused", reason="migration-required", message="Migrate first"))]), "")
+        # Any ready Runtime may be chosen; the Runtime explains a migration when the app starts.
+        self.assertEqual(play.runtimes.count(), 3)
+        self.assertIn("needs migration", play.runtimes.itemText(2))
+        self.assertEqual(play.runtimes.itemData(2, Qt.ItemDataRole.ToolTipRole), "Migrate first")
+        self.assertNotIn("needs", play.runtimes.itemText(0))
+        play.runtimes.clear()
         play.populate(dict(application=app, runtimes=rows), "")
         self.assertEqual(play.runtimes.count(), 2)
         self.assertIn("User", play.runtimes.currentText())
@@ -376,6 +391,28 @@ else:
         wait_until(lambda: not play.lookup.busy)
         play.populate(dict(application=dict(app, revision="other"), runtimes=rows), "")
         self.assertFalse(play.button.isEnabled())
+
+    def test_media_toggle_saves_through_the_cli(self):
+        page = self.catalogue()
+        media = page.media
+        self.assertTrue(media.isVisible() or not page.isVisible())
+        self.assertFalse(media.isChecked())
+        self.script("""
+assert sys.argv[1:] == ["config", "media", "org.example.game", "on", "--json"], sys.argv
+print(json.dumps(dict(status="ok", package="org.example.game", media_shared=True,
+                      shared_folders=dict(custom=[], defaults=["Music", "Pictures", "Videos"]))))
+""")
+        media.job.cli = str(self.cli)
+        media.click()
+        wait_until(lambda: not media.job.busy)
+        self.assertTrue(media.isChecked())
+        self.assertTrue(page.row["media_shared"])
+        self.assertIn("next time", page.message.text())
+        self.script('print(json.dumps(dict(status="refused", reason="busy-app", message="Try later"))); sys.exit(3)')
+        media.click()
+        wait_until(lambda: not media.job.busy)
+        self.assertTrue(media.isChecked())
+        self.assertIn("Try later", page.message.text())
 
     def test_update_rejects_changed_targets_and_stages_only(self):
         from unittest.mock import patch

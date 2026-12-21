@@ -118,7 +118,9 @@ def read_entry(root, directory, verify):
                 chosen = config.get("preferred_runtime", config.get("standalone_tool"))
                 entry["preferred_runtime"] = ({"tool_id": chosen.get("tool_id"), "path": chosen.get("path")}
                                               if isinstance(chosen, dict) else None)
-                entry["shared_folders"] = len((fmt.share_config(config) or {}).get("custom", []))
+                shares = fmt.share_config(config) or {}
+                entry["shared_folders"] = len(shares.get("custom", []))
+                entry["media_shared"] = fmt.media_shared(shares)
                 entry["display_metadata"] = {key: display_source(config, key)
                                              for key in ("name", "version_name", "launcher_label")}
             except fmt.Interrupted:

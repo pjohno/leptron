@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from .applications import Applications
-from .client import Query
+from .client import Query, seed
 from .launcher import InstallPage
 from .library import LibrarySetup
 from .management import Management, label
@@ -47,6 +47,7 @@ class Window(QMainWindow):
         icon = QIcon(str(artwork / f"leptron-icon-{theme}.svg"))
         self.setWindowIcon(icon)
         self.cache = QTemporaryDir()
+        seed(self.cache)
         body = QWidget()
         self.setCentralWidget(body)
         layout = QHBoxLayout(body)
@@ -92,7 +93,8 @@ class Window(QMainWindow):
             query = Query(cli, kind, self, cache=self.cache)
             query.completed.connect(lambda data, error, key=kind: self.show_shortcuts(key, data, error))
             self.queries.append(query)
-        self.jobs = [*self.queries, self.apps.job, self.apps.play.lookup, self.apps.play.sessions,
+        self.waiting = []
+        self.jobs = [*self.queries, self.apps.job, self.apps.media.job, self.apps.play.lookup, self.apps.play.sessions,
                      self.management.job, self.management.installer, self.runtimes.job, self.setup.job]
         if self.first_run:
             self.jobs.append(self.first_run.job)
@@ -127,12 +129,20 @@ class Window(QMainWindow):
         self.status.setText("Looking for installed runtimes…")
         self.apps.clear()
         self.runtimes.clear()
-        for query in self.queries:
+        # Runtimes first: the other queries then reuse their descriptions.
+        self.waiting = self.queries[2:]
+        for query in self.queries[:2]:
             query.start()
         self.management.start("status")
 
+    def continue_loading(self):
+        waiting, self.waiting = self.waiting, []
+        if not self.closing:
+            for query in waiting:
+                query.start()
+
     def settled(self):
-        if not self.management.phase and not any(q.busy for q in self.queries):
+        if not self.management.phase and not self.waiting and not any(q.busy for q in self.queries):
             if self.closing:
                 if not any(q.busy for q in self.jobs):
                     self.close()
@@ -182,6 +192,7 @@ class Window(QMainWindow):
 
     def show_inventory(self, data, error):
         self.runtimes.inventory(data, error)
+        self.continue_loading()
         self.settled()
 
     def closeEvent(self, event):

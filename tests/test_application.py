@@ -38,6 +38,24 @@ class Application(HomeTestCase):
         explicit = self.leptron_json("config", "share", package, "Example", share, "--writable", "--json")
         self.assertFalse(explicit["shared_folders"]["custom"][0]["read_only"])
         self.assertEqual(self.leptron_json("profile", "list", "--kept", "--json")["profiles"], [])
+        self.assertFalse(self.leptron_json("config", "show", package, "--json")["media_shared"])
+        shared = self.leptron_json("config", "media", package, "on", "--json")
+        self.assertTrue(shared["media_shared"])
+        self.assertEqual(shared["shared_folders"]["defaults"], ["Music", "Pictures", "Videos"])
+        self.assertEqual(len(shared["shared_folders"]["custom"]), 1)
+        self.assertTrue(self.leptron_json("list", "--json")["apps"][0]["media_shared"])
+        # Other standard folders are left as they are.
+        persisted = json.loads((directory / "config.json").read_text())
+        persisted["shared_folders"]["defaults"] = ["Documents:rw", "Music:rw"]
+        (directory / "config.json").write_text(json.dumps(persisted))
+        self.assertFalse(self.leptron_json("config", "show", package, "--json")["media_shared"])
+        stopped = self.leptron_json("config", "media", package, "off", "--json")
+        self.assertFalse(stopped["media_shared"])
+        self.assertEqual(stopped["shared_folders"]["defaults"], ["Documents:rw"])
+        self.leptron_json("config", "media", package, "on", "--json")
+        self.leptron_json("config", "unshare", package, "Example", "--json")
+        cleared = self.leptron_json("config", "media", package, "off", "--json")
+        self.assertEqual(cleared["shared_folders"], {"custom": [], "defaults": ["Documents:rw"]})
         apk = directory / (package + ".apk")
         os.link(apk, directory / "obb" / "other")
         report = self.leptron_json("storage", "--json")
@@ -67,6 +85,9 @@ class Application(HomeTestCase):
         self.assertGreater(rows[config["package"]]["size"], 0)
         self.assertEqual(rows[profile.name]["identity"], [profile.stat().st_dev, profile.stat().st_ino])
         self.assertIsNone(result["backups"])
+        # Data older launches left elsewhere is searched for only on request.
+        self.assertIs(result["other_searched"], False)
+        self.assertIs(self.leptron_json("profile", "list", "--json")["other_searched"], False)
 
     def test_checked_run_needs_explicit_runtime_and_matching_selection(self):
         from leptron import application

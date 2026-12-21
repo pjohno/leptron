@@ -6,7 +6,7 @@ import re
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QListWidget, QMessageBox, QProgressBar,
+    QCheckBox, QFileDialog, QHBoxLayout, QListWidget, QMessageBox, QProgressBar,
     QPushButton, QVBoxLayout, QWidget,
 )
 
@@ -26,6 +26,52 @@ def identity(library):
     if not isinstance(path, str) or not os.path.isabs(path) or not isinstance(key, str) or not key:
         raise ValueError
     return path, key
+
+
+class Media(QCheckBox):
+    """Share the person's Music, Pictures and Videos folders read-only."""
+
+    def __init__(self, page, cli):
+        super().__init__("Share Music, Pictures and Videos (read-only)")
+        self.page = page
+        self.setAccessibleName("Share media folders")
+        self.setToolTip("The app sees these folders in Android's own Music, Pictures and Movies folders, "
+                        "and cannot change them. Takes effect the next time the app starts.")
+        self.job = Query(cli, "app-config", self, cache=page.host.cache)
+        self.job.completed.connect(self.saved)
+        self.clicked.connect(self.change)
+
+    def select(self):
+        row = self.page.row
+        self.setVisible(bool(row and row["state"] == "ready"))
+        self.setChecked(bool(row and row.get("media_shared") is True))
+        self.controls()
+
+    def controls(self):
+        self.setEnabled(bool(self.page.ready and self.page.row and not self.job.busy))
+
+    def change(self, checked):
+        row = self.page.row
+        if not row or self.job.busy:
+            return
+        self.request = row
+        self.job.start(app_args=["config", "media", row["package"], "on" if checked else "off"])
+        self.controls()
+
+    def saved(self, data, error):
+        host = self.page.host
+        if host.closing:
+            host.settled()
+            return
+        row = self.request
+        if error or data.get("status") != "ok" or data.get("package") != row["package"]:
+            self.page.message.setText(error or data.get("message") or "The setting was not changed.")
+        else:
+            row["media_shared"] = data.get("media_shared") is True
+            self.page.message.setText("Media folders {} the next time the app starts.".format(
+                "are shared" if row["media_shared"] else "stop being shared"))
+        if row is self.page.row:
+            self.select()
 
 
 class Applications(QWidget):
@@ -66,6 +112,8 @@ class Applications(QWidget):
         self.details.addWidget(self.description)
         self.play = Play(self, cli)
         self.details.addWidget(self.play)
+        self.media = Media(self, cli)
+        self.details.addWidget(self.media)
         self.shortcuts = Shortcuts(self)
         self.details.addWidget(self.shortcuts)
         self.profiles = Profiles(self)
@@ -181,6 +229,7 @@ class Applications(QWidget):
             else:
                 self.description.setText(f"{self.selected}\n\n{row.get('message') or row['state']}")
         self.play.select()
+        self.media.select()
         self.profiles.select()
         self.controls(self.can_stop)
 
@@ -192,6 +241,7 @@ class Applications(QWidget):
         self.progress.setVisible(self.phase in ("preview", "execute"))
         self.add.setEnabled(ready and self.target is not None)
         self.play.controls()
+        self.media.controls()
         self.shortcuts.controls()
         self.profiles.controls()
         installed = bool(self.row and self.row["state"] != "retained")

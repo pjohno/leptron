@@ -414,6 +414,30 @@ class RuntimeChoice(HomeTestCase):
             application.app_runtime(config, "explicit", "launch-checked-revision", args, "com.example.game")
             select.assert_called_with("launch-checked-revision", "explicit")
 
+    def test_every_ready_runtime_can_be_chosen_and_says_why_it_may_stop(self):
+        import contextlib
+        import io
+        from leptron import cli, runtime
+        needed = ["launch-checked-revision", "launch-json", "launch-remembers-runtime"]
+        rows = []
+        for version in ("0.5.0-dev.51", "0.5.0-dev.60"):
+            row = self.entry(version)
+            row["describe"]["capabilities"] = needed
+            row.update(state="ready", duplicate=False, reason=None)
+            rows.append(row)
+        answers = {rows[0]["root"]: runtime.outcome(rows[0]["root"], "ok", source="runtime", result={}),
+                   rows[1]["root"]: runtime.outcome(rows[1]["root"], "refused", "migration-required",
+                                                    "Migrate first", source="runtime")}
+        found = {"steam": {}, "runtimes": rows, "notes": []}
+        out = io.StringIO()
+        with mock.patch("leptron.discovery.discover", return_value=found), \
+                mock.patch("leptron.runtime.call", side_effect=lambda tool, *rest: answers[tool]), \
+                contextlib.redirect_stdout(out):
+            cli.cmd_runtime_list(argparse.Namespace(app=self.directory.name, json=True, all=False))
+        listed = {row["root"]: row for row in json.loads(out.getvalue())["runtimes"]}
+        self.assertTrue(all(len(row["launch_token"]) == 64 for row in listed.values()))
+        self.assertEqual(listed[rows[1]["root"]]["app_profile"]["reason"], "migration-required")
+
     def test_run_waits_for_android_before_saving_a_first_choice(self):
         from leptron import application
         only = self.entry("0.5.0-dev.52")

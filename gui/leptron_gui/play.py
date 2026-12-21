@@ -5,7 +5,7 @@ import os
 import re
 import tempfile
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QPushButton, QWidget
 
 from .client import LIMIT, Query, decode
@@ -155,15 +155,23 @@ class Play(QWidget):
                     index = self.runtimes.count()
                 if self.choice == (self.page.target, row["package"], entry["root"]):
                     selected = self.runtimes.count()
-                self.runtimes.addItem(f'{entry["version"]} · {location(entry["place"])}',
+                checked = entry.get("app_profile") or {}
+                note = ("" if checked.get("status") in (None, "ok", "new") else
+                        " · needs migration" if checked.get("reason") == "migration-required" else
+                        " · needs attention")
+                self.runtimes.addItem(f'{entry["version"]} · {location(entry["place"])}{note}',
                                       (entry["root"], token))
+                if note:
+                    # The Runtime explains this, and offers any migration, when the app starts.
+                    self.runtimes.setItemData(self.runtimes.count() - 1, str(checked.get("message") or ""),
+                                              Qt.ItemDataRole.ToolTipRole)
             if index < 0 and not preferred and self.runtimes.count() == 1:
                 index = 0
             self.runtimes.setCurrentIndex(selected if selected >= 0 else index)
         except (KeyError, TypeError, ValueError, AttributeError):
             self.runtimes.clear()
             reason = reason or "Refresh the Library and check the CLI version."
-        self.runtimes.setPlaceholderText("Select runtime" if self.runtimes.count() else "No compatible runtime")
+        self.runtimes.setPlaceholderText("Select runtime" if self.runtimes.count() else "No usable runtime")
         self.runtimes.setToolTip(reason or "The Runtime remembers this choice after successful Android startup.")
         self.controls()
 

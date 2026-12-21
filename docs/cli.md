@@ -202,11 +202,12 @@ changes. Never automatically retry.
     remove.
 - **Older data.** An app can have data outside its App Profile: the data of
   an older Steam shortcut, or of `leptron run` before v0.5.0. `info APP` and
-  `profile list` show it. `profile remove PATH` deletes one such folder;
+  `profile list --other` show it. `profile remove PATH` deletes one such folder;
   `reset APP --all` deletes the App Profile's User Data and all the app's
   other data, so the next start begins afresh; `uninstall APP --delete-data`
   includes it. Data in use by a running app is never deleted. These need a
-  Lepton Runtime with interface 1.4.
+  Lepton Runtime with interface 1.4. `profile list` searches for it only
+  with `--other`, because that asks a Runtime about every app.
 - **Old command names** print their replacement and exit 2, for example
   `'add-to-steam' is now 'leptron steam add APP'`.
 
@@ -487,6 +488,10 @@ Use `leptron config share APP NAME PATH` to make an explicit read-only
 share. Add `--writable` to permit writes. Listing `config share --defaults`
 does not enable any folder.
 
+`leptron config media APP on` shares the person's Music, Pictures and Videos
+folders read-only; `off` stops it. Other folders are left as they are. Lepton
+applies the change the next time the app starts, from Leptron or from Steam.
+
 Destructive operations show their plan and ask, or take `--yes`. A script
 can preview first and then apply exactly that plan with `--yes --expect
 DIGEST`, using the `digest` or `plan` the preview returned. Longer Runtime operations can require Podman, the original Android
@@ -525,15 +530,19 @@ Use JSON for these requests. Refresh when the selected Library or target
 changes. Treat tokens as opaque and never retry an uncertain operation
 automatically.
 
-- `runtime list --for APP` returns the application identity and a
-  `launch_token` on compatible entries. Pass the corresponding absolute
-  root and token to `run APP --runtime ROOT --expect TOKEN`.
+- `runtime list --for APP` returns the application identity, each
+  Runtime's `app_profile` check and a `launch_token` on every ready Runtime
+  with checked launches, whatever its check says: a Runtime that needs a
+  migration offers it when the app starts, as in Steam. Pass the
+  corresponding absolute root and token to
+  `run APP --runtime ROOT --expect TOKEN`.
 - `session list --library` matches active canonical profiles in the
   selected Library. Only offer `stop APP --expect TOKEN` with a current
   non-null `stop_token`. The CLI checks ownership and the specific session
   again before asking the Runtime to stop it.
 - `profile list --details` includes backup inventory and allocated byte
   counts. A null size or backup inventory indicates unavailable information.
+  Add `--other` to include other data; `other_searched` is false without it.
   Obtain a fresh removal plan and confirm the exact profile or backup.
 - `update FILE --dry-run` includes Library identity and current revision.
   Verify the package before submitting the checked staging command.

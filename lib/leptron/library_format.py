@@ -45,6 +45,8 @@ FORMATS = (".apk", ".apkm")
 
 
 DEFAULTS = ("Documents", "Downloads", "Videos", "Music", "Pictures")
+# The media folders one switch shares, read-only: Lepton's own default folders.
+MEDIA = ("Music", "Pictures", "Videos")
 
 
 METADATA = ("name", "version_name", "version_code", "min_sdk", "signers", "abis", "apks",
@@ -275,6 +277,12 @@ def custom_share(item):
     return (isinstance(name, str) and bool(name) and not any(char in name for char in "=,/:") and
             isinstance(path, str) and path.startswith("/") and "," not in path and type(ro) is bool and
             not any(ord(char) < 32 or ord(char) == 127 for char in name + path))
+
+
+def media_shared(settings):
+    """True when every media folder is among the app's shared default folders."""
+    names = {item.partition(":")[0] for item in settings.get("defaults") or []}
+    return set(MEDIA) <= names
 
 
 def share_config(config):

@@ -11,6 +11,7 @@ import argparse
 import json
 import os
 import sys
+import threading
 
 import leptron
 from leptron import completion, discovery, paths, releases, runtime, runtime_install, settings, ui
@@ -426,17 +427,32 @@ def cmd_runtime_list(args):
                 revision = candidate["config"]["revision"] if candidate else None
         except (catalogue.CatalogueError, OSError, ValueError) as exc:
             return local_failure(args, "Library operation refused", getattr(exc, "reason", "library-app"), exc)
-        for row in found["runtimes"]:
-            if row["state"] != "ready":
-                continue
-            checked = runtime.call(row["root"], ["check", "--library", chosen[0], "--package", package,
-                                                  "--profile", chosen[0] / "compatdata" / package], 90)
+        ready = [row for row in found["runtimes"] if row["state"] == "ready"]
+
+        outcomes = [None] * len(ready)
+
+        def check(index):
+            outcomes[index] = runtime.call(ready[index]["root"], [
+                "check", "--library", chosen[0], "--package", package,
+                "--profile", chosen[0] / "compatdata" / package], 90)
+
+        # Each Runtime checks the App Profile on its own; ask them all at once.
+        threads = [threading.Thread(target=check, args=(index,)) for index in range(len(ready))]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        needed = {"launch-checked-revision", "launch-json", "launch-remembers-runtime"}
+        for row, checked in zip(ready, outcomes):
+            checked = checked or runtime.outcome(row["root"], "error", "check-failed",
+                                                 "The Runtime's check did not finish.")
             row["app_profile"] = {"status": checked["status"], "reason": checked["reason"],
                                   "message": checked["message"]}
             desc = row.get("describe") or {}
-            needed = {"launch-checked-revision", "launch-json", "launch-remembers-runtime"}
-            if (checked["status"] in ("ok", "new") and not row["duplicate"]
-                    and row["reason"] != "previous-copy" and needed.issubset(desc.get("capabilities", []))):
+            # Any Runtime may be chosen, as in Steam: one that needs a migration
+            # or refuses explains it itself when the app starts.
+            if (not row["duplicate"] and row["reason"] != "previous-copy"
+                    and needed.issubset(desc.get("capabilities", []))):
                 row["launch_token"] = application.launch_token(chosen, config, candidate, row["root"], desc)
         found["application"] = {"package": package, "preferred_runtime": application.preference(config),
                                 "revision": config["revision"], "candidate": revision,
@@ -1251,11 +1267,11 @@ def profile_list_text(result):
         rows.append((item.get("package") or "?", item.get("kind") or "?",
                      str(item.get("state") or ("present" if item.get("exists", True) else "gone")),
                      ui.size(item["size"]) if item.get("size") else "-", item.get("profile") or item.get("path") or "?"))
-    if len(rows) == 1:
-        return "No App Profiles."
-    lines = ui.columns(rows)
+    lines = ui.columns(rows) if len(rows) > 1 else ["No App Profiles."]
     if any(item.get("kind") == "canonical" for item in result["profiles"]):
         lines += ["", "Delete an entire App Profile with 'leptron profile remove APP canonical'."]
+    if result.get("other_searched") is False:
+        lines += ["", "Search for data older launches left elsewhere with 'leptron profile list --other'."]
     if any(item.get("kind") == "other" for item in result.get("profiles", [])):
         lines += ["", "Use 'leptron profile remove APP other' for all other data or 'leptron profile remove FOLDER' for one folder."]
     return "\n".join(lines)
@@ -1270,6 +1286,14 @@ def config_text(result):
     for share in shares:
         lines.append("  {} -> {} ({})".format(share["name"], share["path"],
                                              "read-only" if share.get("read_only", True) else "writable"))
+    defaults = (result.get("shared_folders") or {}).get("defaults") or []
+    if defaults:
+        lines.append("Standard folders: " + ", ".join(
+            "{} ({})".format(name, "writable" if mode == "rw" else "read-only")
+            for name, _, mode in (item.partition(":") for item in defaults)))
+    if "media_shared" in result:
+        lines.append("Media folders (Music, Pictures, Videos): {}".format(
+            "shared read-only" if result["media_shared"] else "not shared"))
     chosen = result.get("preferred_runtime")
     if isinstance(chosen, dict):
         lines.append("Lepton Runtime: {}".format(chosen.get("tool_id") or chosen.get("path")))
@@ -1345,7 +1369,7 @@ def application_operation(args):
     elif args.command in ("profile", "reset"):
         result = application.profiles(args)
         if args.command == "profile" and args.profile_command == "list" and not args.details:
-            result = application.with_other_data(args, result)
+            result = application.with_other_data(args, result) if args.other else dict(result, other_searched=False)
     else:
         result = application.sessions(args)
     return result
@@ -1591,9 +1615,13 @@ def build_parser():
     unshare = config_commands.add_parser("unshare")
     unshare.add_argument("app", metavar="APP")
     unshare.add_argument("name", metavar="NAME")
+    media = config_commands.add_parser("media", help="share Music, Pictures and Videos read-only, or stop")
+    media.add_argument("app", metavar="APP")
+    media.add_argument("state", choices=("on", "off"))
     for sub, topic in ((run, ("run",)), (stop, ("stop",)), (session_list, ("session", "list")),
                        (session_info, ("session", "info")), (show, ("config", "show")),
-                       (share, ("config", "share")), (unshare, ("config", "unshare"))):
+                       (share, ("config", "share")), (unshare, ("config", "unshare")),
+                       (media, ("config", "media"))):
         add_json(sub)
         sub.set_defaults(handler=cmd_application)
         parsers[topic] = sub
@@ -1616,6 +1644,8 @@ def build_parser():
         elif action == "list":
             sub.add_argument("--kept", action="store_true")
             sub.add_argument("--details", action="store_true", help="include allocated bytes and backup inventory in JSON")
+            sub.add_argument("--other", action="store_true",
+                             help="also search for data older launches left outside the Library (slower)")
         elif action == "backups":
             sub.add_argument("app", metavar="APP", nargs="?")
         elif action != "list":

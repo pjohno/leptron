@@ -3,6 +3,7 @@
 """Selected application data and checked profile or backup deletion."""
 import os
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
 from .management import label
@@ -37,6 +38,11 @@ class Profiles(QWidget):
         bar.addWidget(self.choices, 1)
         bar.addWidget(self.delete)
         layout.addLayout(bar)
+        self.search = QPushButton("Search for old data")
+        self.search.setToolTip("Look for data that older launches (Steam or 'leptron run' before the Library) "
+                               "left outside the Library, for every app. With many apps this takes a while.")
+        self.search.clicked.connect(self.find_other)
+        layout.addWidget(self.search, alignment=Qt.AlignmentFlag.AlignLeft)
 
     def inventory(self, data):
         self.data = None
@@ -50,6 +56,16 @@ class Profiles(QWidget):
             self.data = data
         except (KeyError, TypeError):
             pass
+
+    def find_other(self):
+        query = self.page.host.queries[3]
+        if query.busy or not self.search.isEnabled():
+            return
+        # Kept for this window: later refreshes include old data too.
+        query.extra = ["--other"]
+        self.summary.setText("Searching for old data…")
+        self.search.setEnabled(False)
+        query.start()
 
     def matches(self):
         lib = (self.data or {}).get("library")
@@ -77,6 +93,7 @@ class Profiles(QWidget):
                     self.add(item, "backup")
             total = str(len(self.entries) - count) if backups is not None else "unknown"
             self.summary.setText(f"Profiles  {count}     Backups  {total}")
+        self.search.setVisible(bool(row))
         self.choices.setVisible(bool(self.entries))
         self.delete.setVisible(bool(self.entries))
         self.controls()
@@ -94,6 +111,9 @@ class Profiles(QWidget):
         self.choices.addItem(f"{title} · {usage(item.get('size'))}")
 
     def controls(self):
+        searched = bool(self.data and self.data.get("other_searched") is not False)
+        self.search.setText("Search again for old data" if searched else "Search for old data")
+        self.search.setEnabled(bool(self.page.ready))
         index = self.choices.currentIndex()
         if index < 0:
             self.delete.setEnabled(False)

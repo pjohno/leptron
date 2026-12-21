@@ -44,9 +44,14 @@ The list shows the apps in the Library, their versions and their Runtimes.
   version, signature and Library, then confirm. A failed signature check blocks
   the import. Only use **Import unverified** for files you trust. Android
   installs the app the first time it starts.
-- **▶ Play**: select a compatible Runtime, then Play. The Runtime is remembered
-  for the app once Android has started. **Stop** asks the running app to close
-  cleanly.
+- **▶ Play**: select a Runtime, then Play. Any installed Runtime can be
+  chosen, as in Steam. One marked **needs migration** asks to migrate the app's
+  data when the app starts, and you can still say no. The Runtime is
+  remembered for the app once Android has started. **Stop** asks the running
+  app to close cleanly.
+- **Share Music, Pictures and Videos (read-only)**: the app sees these
+  folders, but can't change them. This applies the next time the app starts,
+  from the Launcher or from Steam.
 - **Add to Steam** / **Remove from Steam**: exit Steam first. Adding uses the
   selected Runtime and shows the Steam account for you to check. Removing can
   affect several accounts, and keeps the app's data.
@@ -57,6 +62,9 @@ The list shows the apps in the Library, their versions and their Runtimes.
   **Saved data**.
 - **Saved data**: each App Profile and backup, with its size. **Delete…**
   permanently removes only the data you reviewed.
+- **Search for old data**: looks for data that older launches left outside
+  the Library (an older Steam shortcut, or `leptron run` before v0.5.0), so you
+  can delete it. It checks every app, so it can take a while.
 
 <!-- Screenshot: Applications page with an app selected -->
 
