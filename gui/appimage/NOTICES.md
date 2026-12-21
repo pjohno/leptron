@@ -1,36 +1,75 @@
 # Leptron Launcher · notices
 
-Leptron Launcher and the Leptron CLI are MIT licensed. See LICENSE. The `cli/`
-folder holds the unmodified Leptron CLI distribution for this version, with
-its own LICENSE, LICENSES/ and PROVENANCE.md inside the archive. See
-inputs.sha256 for the exact identities of the inputs below.
+Leptron Launcher and the Leptron CLI are MIT licensed: see `LICENSE`. The
+`cli/` folder holds the unmodified Leptron CLI distribution for this version,
+with its own `LICENSE`, `LICENSES/` and `PROVENANCE.md` inside the archive.
+`inputs.sha256` identifies the exact binary inputs listed below. The licence
+texts and notices referred to here are in `licenses/`.
 
-This image contains the following independently licensed software:
+## Corresponding source
 
-- CPython 3.13.18 from python-build-standalone 20261215, with the bzip2,
-  xz/liblzma and zlib libraries statically linked into its compression
-  modules. See python/lib/python3.13/LICENSE.txt for the PSF licence. The
-  interpreter is unchanged; the standard library is reduced for this program.
-  https://github.com/astral-sh/python-build-standalone/releases/tag/20261215
-- PySide6 Essentials and Shiboken6 6.11.3 from The Qt Company and contributors,
-  with dynamically linked Qt 6.11.3 Core, DBus, Gui, Widgets, Svg, WaylandClient,
-  XcbQpa and selected plugins, used under the LGPLv3. These Qt libraries also
-  contain third-party code such as PCRE2, HarfBuzz, libpng and md4c. See
-  licenses/ for the LGPLv3, GPLv3 and the wheel metadata. Sources and
-  third-party notices: https://download.qt.io/archive/qt/6.11/6.11.3/ and
-  https://doc.qt.io/qt-6/licenses-used-in-qt.html
-- ICU 73 from the Qt wheel. See licenses/icu-LICENSE.
-- AppImage type2-runtime fedfad51acc2860b2916a1eef32ba4a500ff31ef (MIT), with
-  statically linked musl, libfuse (LGPL-2.1), squashfuse, zstd and zlib.
-  See licenses/LICENSE.
-  https://github.com/AppImage/type2-runtime/tree/fedfad51acc2860b2916a1eef32ba4a500ff31ef
+The complete corresponding source of the software below is published
+separately from the Launcher's releases: @SOURCES@.
+It contains the exact upstream source archives, the libfuse modification,
+the build scripts and configuration used, the Leptron source, these notices
+and instructions for rebuilding, replacing and relinking the libraries.
 
-To use compatible modified shared libraries, extract with --appimage-extract,
-replace the libraries in squashfs-root/bindings and run squashfs-root/AppRun.
-To use a modified libfuse, rebuild the runtime from its source and prepend it
-to this image's SquashFS filesystem (it starts at the end of the runtime).
-No restriction is imposed on reverse engineering for debugging modifications.
+## Software in this image
 
-Development builds are not for redistribution. Before publication the
-maintainer completes the notices and source offer described in
-gui/appimage/LICENSING.md in the Leptron source repository.
+**Qt 6.11.3** from The Qt Company: Qt Core, Gui, Widgets, D-Bus, SVG,
+Wayland Client and XCB QPA libraries and the platform, theme, Wayland shell,
+decoration, EGL and SVG plugins, dynamically linked and used under the GNU
+Lesser General Public License version 3 (`licenses/LGPL-3.0-only.txt`, which
+supplements the GNU GPL version 3 in `licenses/GPL-3.0-only.txt`). They are the
+unmodified official Qt 6.11.3 binaries. These libraries contain third-party code,
+listed with its copyright notices and licences in
+`licenses/qt-6.11.3-third-party.txt`, including PCRE2, HarfBuzz, libpng,
+md4c, double-conversion, TinyCBOR, the Unicode data, Wayland protocols and
+the MIME data of Apache Tika (`licenses/apache-tika-NOTICE.txt`).
+Portions of this software are copyright © 2016 The FreeType Project
+(www.freetype.org). All rights reserved.
+
+**PySide6 Essentials and Shiboken6 6.11.3** from The Qt Company, unmodified,
+used under the GNU LGPL version 3 (as above; see also the wheel metadata in
+`licenses/*.dist-info/`). Parts derived from Python are under the PSF licence
+in `licenses/pyside6-shiboken6-PSF-3.7.0.txt`.
+
+**ICU 73.2** (Unicode licence, `licenses/icu-73.2-LICENSE.txt`), the build
+that comes with Qt, with only its library search path entry changed from
+RPATH to RUNPATH by the PySide6 wheel.
+
+**CPython 3.13.18** from python-build-standalone 20261215 (PSF licence,
+`python/lib/python3.13/LICENSE.txt`). The interpreter is unchanged and the
+standard library is reduced. The acknowledgements for code incorporated into
+CPython are in `licenses/cpython-3.13.18-incorporated-software.txt`. The
+interpreter and its modules statically contain OpenSSL 3.5.10 (Apache
+License 2.0, `licenses/openssl-3.5.10-LICENSE.txt`), bzip2 1.0.8
+(`licenses/bzip2-1.0.8-LICENSE.txt`), liblzma from XZ Utils 5.8.5 (0BSD,
+`licenses/xz-5.8.5-liblzma-COPYING.0BSD.txt`) and zlib 1.4
+(`licenses/zlib-1.4-LICENSE.txt`).
+
+**AppImage type2-runtime** at commit fedfad51acc2860b2916a1eef32ba4a500ff31ef
+(MIT, `licenses/type2-runtime-LICENSE.txt`), the program at the start of this
+file. It is statically linked with:
+
+- **libfuse 3.15.0**, under the GNU Lesser General Public License version 2.1
+  (`licenses/libfuse-3.15.0-LGPL2.txt`, `licenses/libfuse-3.15.0-LICENSE.txt`,
+  authors in `licenses/libfuse-3.15.0-AUTHORS.txt`). The AppImage project
+  **modified** `lib/mount.c` with `licenses/type2-runtime-libfuse-mount.c.diff`
+  so that the fusermount helper is taken from the `FUSERMOUNT_PROG`
+  environment variable.
+- squashfuse 0.5.2 (BSD-2-Clause, `licenses/squashfuse-0.5.2-LICENSE.txt`)
+- Zstandard 1.5.6 (BSD-3-Clause, `licenses/zstd-1.5.6-LICENSE.txt`)
+- zlib 1.3.2 (`licenses/zlib-1.3.2-LICENSE.txt`)
+- musl libc 1.2.5 (MIT, `licenses/musl-1.2.5-COPYRIGHT.txt`)
+- mimalloc 2.1.7 (MIT, `licenses/mimalloc-2.1.7-LICENSE.txt`)
+
+## Using modified versions of the libraries
+
+To use compatible modified Qt, PySide6, Shiboken6 or ICU libraries, extract
+the image with `--appimage-extract`, replace the files under
+`squashfs-root/bindings/` and run `squashfs-root/AppRun`. To use a modified
+libfuse, rebuild the runtime from its source with the modified library and
+put it in front of this image's SquashFS filesystem, which starts where the
+runtime ends. The source bundle above includes scripts for both. Reverse
+engineering to debug such modifications is not restricted.

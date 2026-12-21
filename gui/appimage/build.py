@@ -30,6 +30,10 @@ PLUGINS = (
     "iconengines/libqsvgicon", "imageformats/libqsvg",
 )
 LIBS = ("Core", "Gui", "Widgets", "DBus", "Svg", "XcbQpa", "WaylandClient")
+# Where each published version's corresponding sources live (never the
+# pjohno/leptron releases, whose assets self-update checks strictly).
+SOURCES_URL = "https://github.com/pjohno/leptron-sources/releases/tag/v{version}"
+SOURCES_ASSET = "Leptron-Launcher-{version}-sources.tar"
 
 
 def fetch(cache, offline):
@@ -37,7 +41,7 @@ def fetch(cache, offline):
     for line in (HERE / "inputs.sha256").read_text().splitlines():
         digest, url = line.split()
         name = url.rsplit("/", 1)[-1]
-        path = cache / ("icu-LICENSE" if "unicode-org" in url else name)
+        path = cache / name
         if not path.exists() and not offline:
             print("Fetching", path.name, flush=True)
             with urllib.request.urlopen(url, timeout=90) as stream, tempfile.NamedTemporaryFile(dir=cache) as tmp:
@@ -77,6 +81,17 @@ def include_python(name):
         })
 
 
+def notices_text(version):
+    """NOTICES.md with the corresponding-source location of this version."""
+    if version:
+        where = (f"for version {version} it is published as `{SOURCES_ASSET.format(version=version)}` at\n"
+                 f"{SOURCES_URL.format(version=version)}")
+    else:
+        where = ("this development image has no version, so no source bundle is published for it;\n"
+                 "build one with gui/appimage/sources.py in the Leptron source repository")
+    return (HERE / "NOTICES.md").read_text().replace("@SOURCES@", where)
+
+
 def populate(app, files, version=None, embedded=()):
     def put(name, data):
         target = app / name
@@ -103,16 +118,18 @@ def populate(app, files, version=None, embedded=()):
                         put("bindings/" + name, wheel.read(name))
                     elif name.endswith(".dist-info/METADATA"):
                         put("licenses/" + name, wheel.read(name))
-        elif path.name != "runtime-x86_64":
-            put("licenses/" + path.name, path.read_bytes())
+    # Licence texts and notices, generated from pinned sources by sources.py.
+    for path in sorted((HERE / "notices").iterdir()):
+        put("licenses/" + path.name, path.read_bytes())
     for rel in ("python/bin/python3.13", "bindings/shiboken6/Shiboken.abi3.so",
                 *(f"bindings/{QT}/lib/libQt6{lib}.so.6" for lib in LIBS),
                 *(f"bindings/{QT}/plugins/{plugin}.so" for plugin in PLUGINS)):
         if not (app / rel).is_file():
             raise SystemExit("Missing bundle input: " + rel)
     put("python/bin/qt.conf", b"[Paths]\nPrefix=../../bindings/PySide6/Qt\nPlugins=plugins\n")
-    for name in ("AppRun", "boot.py", "inputs.sha256", "NOTICES.md"):
+    for name in ("AppRun", "boot.py", "inputs.sha256"):
         put(name, (HERE / name).read_bytes())
+    put("NOTICES.md", notices_text(version).encode())
     desktop = (HERE / "leptron-launcher.desktop").read_text()
     metainfo = (HERE / "leptron-launcher.appdata.xml").read_text()
     if version:

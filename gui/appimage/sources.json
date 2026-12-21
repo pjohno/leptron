@@ -1,0 +1,401 @@
+{
+ "format": 1,
+ "about": "Corresponding sources, build materials and notice sources for Leptron Launcher's AppImage. Checked and bundled by gui/appimage/sources.py; see SOURCES.md.",
+ "archives": [
+  {
+   "file": "qtbase-everywhere-src-6.11.3.tar.xz",
+   "url": "https://download.qt.io/archive/qt/6.11/6.11.3/submodules/qtbase-everywhere-src-6.11.3.tar.xz",
+   "sha256": "46de0710b594945a5d446ae44354daa386141c6903c53781b2ca547bc62f8f8f",
+   "name": "Qt Base",
+   "version": "6.11.3",
+   "licence": "LGPL-3.0-only (also GPL-2.0-or-later, GPL-3.0-only or commercial; used under LGPL-3.0-only)",
+   "role": "lgpl",
+   "used_for": "libQt6Core, Gui, Widgets, DBus, XcbQpa, WaylandClient; platform, theme, Wayland shell, decoration and EGL plugins; bundled PCRE2, HarfBuzz and libpng",
+   "upstream_check": "MD5 matches download.qt.io md5sums.txt"
+  },
+  {
+   "file": "qtsvg-everywhere-src-6.11.3.tar.xz",
+   "url": "https://download.qt.io/archive/qt/6.11/6.11.3/submodules/qtsvg-everywhere-src-6.11.3.tar.xz",
+   "sha256": "9bdf6fa4b5a2d91c3eaa2edd12263fdff0ae19d0ac25d3c99946cd4189a07123",
+   "name": "Qt SVG",
+   "version": "6.11.3",
+   "licence": "LGPL-3.0-only (also GPL-2.0-or-later, GPL-3.0-only or commercial; used under LGPL-3.0-only)",
+   "role": "lgpl",
+   "used_for": "libQt6Svg, SVG icon engine and image format plugins",
+   "upstream_check": "MD5 matches download.qt.io md5sums.txt"
+  },
+  {
+   "file": "qtwayland-everywhere-src-6.11.3.tar.xz",
+   "url": "https://download.qt.io/archive/qt/6.11/6.11.3/submodules/qtwayland-everywhere-src-6.11.3.tar.xz",
+   "sha256": "7f6185eb6e7d75202c42dfaf18dc54ae96f2d9a7a265358d061a6f85366f6c97",
+   "name": "Qt Wayland",
+   "version": "6.11.3",
+   "licence": "LGPL-3.0-only (also GPL-2.0-or-later, GPL-3.0-only or commercial; used under LGPL-3.0-only)",
+   "role": "lgpl",
+   "used_for": "Adwaita window decoration plugin",
+   "upstream_check": "MD5 matches download.qt.io md5sums.txt"
+  },
+  {
+   "file": "pyside-setup-everywhere-src-6.11.3.tar.xz",
+   "url": "https://download.qt.io/official_releases/QtForPython/pyside6/PySide6-6.11.3-src/pyside-setup-everywhere-src-6.11.3.tar.xz",
+   "sha256": "050819cb05e14d6689f42b56e4fa9c8ff63be2bb339e0c094c45b990b7cabde1",
+   "name": "PySide6 and Shiboken6",
+   "version": "6.11.3",
+   "licence": "LGPL-3.0-only (also GPL-2.0-or-later, GPL-3.0-only or commercial; used under LGPL-3.0-only)",
+   "role": "lgpl",
+   "used_for": "PySide6 Essentials (QtCore, QtGui, QtWidgets bindings, libpyside6) and Shiboken6 (libshiboken6, Shiboken module), including the wheel build scripts",
+   "upstream_check": "matches the published .sha256"
+  },
+  {
+   "file": "fuse-3.15.0.tar.xz",
+   "url": "https://github.com/libfuse/libfuse/releases/download/fuse-3.15.0/fuse-3.15.0.tar.xz",
+   "sha256": "70589cfd5e1cff7ccd6ac91c86c01be340b227285c5e200baa284e401eea2ca0",
+   "name": "libfuse",
+   "version": "3.15.0",
+   "licence": "LGPL-2.1 (the lib/ and include/ files used here)",
+   "role": "lgpl",
+   "used_for": "statically linked into the AppImage runtime, with type2-runtime's patches/libfuse/mount.c.diff applied",
+   "upstream_check": "SHA-256 pinned in type2-runtime scripts/common/install-dependencies.sh"
+  },
+  {
+   "file": "type2-runtime-fedfad51acc2860b2916a1eef32ba4a500ff31ef.tar.gz",
+   "url": "https://github.com/AppImage/type2-runtime/archive/fedfad51acc2860b2916a1eef32ba4a500ff31ef.tar.gz",
+   "sha256": "e27ea3c837e9c660e1a9a2993b673ae93bbb53077330efba8654031e302d4e8e",
+   "name": "AppImage type2-runtime",
+   "version": "fedfad51acc2860b2916a1eef32ba4a500ff31ef",
+   "licence": "MIT",
+   "role": "lgpl",
+   "used_for": "the runtime prepended to the image: its source, libfuse patch and build scripts, needed to relink with a modified libfuse",
+   "upstream_check": "archive pax comment names the commit; release 'continuous' targets this commit",
+   "commit": "fedfad51acc2860b2916a1eef32ba4a500ff31ef"
+  },
+  {
+   "file": "squashfuse-0.5.2.tar.gz",
+   "url": "https://github.com/vasi/squashfuse/archive/0.5.2.tar.gz",
+   "sha256": "db0238c5981dabbd80ee09ae15387f390091668ca060a7bc38047912491443d3",
+   "name": "squashfuse",
+   "version": "0.5.2",
+   "licence": "BSD-2-Clause",
+   "role": "build",
+   "used_for": "statically linked into the runtime",
+   "upstream_check": "SHA-256 pinned in type2-runtime scripts/common/install-dependencies.sh"
+  },
+  {
+   "file": "zlib-1.3.2.tar.gz",
+   "url": "https://zlib.net/fossils/zlib-1.3.2.tar.gz",
+   "sha256": "bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16",
+   "name": "zlib (Alpine 3.21 zlib-static 1.3.2-r1)",
+   "version": "1.3.2",
+   "licence": "Zlib",
+   "role": "build",
+   "used_for": "statically linked into the runtime",
+   "upstream_check": "SHA-512 matches Alpine aports APKBUILD"
+  },
+  {
+   "file": "zstd-1.5.6.tar.gz",
+   "url": "https://github.com/facebook/zstd/archive/v1.5.6.tar.gz",
+   "sha256": "30f35f71c1203369dc979ecde0400ffea93c27391bfd2ac5a9715d2173d92ff7",
+   "name": "Zstandard (Alpine 3.21 zstd-static 1.5.6-r2)",
+   "version": "1.5.6",
+   "licence": "BSD-3-Clause (or GPL-2.0-only; used under BSD-3-Clause)",
+   "role": "build",
+   "used_for": "statically linked into the runtime",
+   "upstream_check": "SHA-512 matches Alpine aports APKBUILD"
+  },
+  {
+   "file": "musl-1.2.5.tar.gz",
+   "url": "https://musl.libc.org/releases/musl-1.2.5.tar.gz",
+   "sha256": "a9a118bbe84d8764da0ea0d28b3ab3fae8477fc7e4085d90102b8596fc7c75e4",
+   "name": "musl libc (Alpine 3.21 musl 1.2.5-r11)",
+   "version": "1.2.5",
+   "licence": "MIT",
+   "role": "build",
+   "used_for": "statically linked into the runtime",
+   "upstream_check": "SHA-512 matches Alpine aports APKBUILD"
+  },
+  {
+   "file": "mimalloc-2.1.7.tar.gz",
+   "url": "https://github.com/microsoft/mimalloc/archive/v2.1.7/mimalloc-2.1.7.tar.gz",
+   "sha256": "0eed39319f139afde8515010ff59baf24de9e47ea316a315398e8027d198202d",
+   "name": "mimalloc (Alpine 3.21 mimalloc2-dev 2.1.7-r0)",
+   "version": "2.1.7",
+   "licence": "MIT",
+   "role": "build",
+   "used_for": "statically linked into the runtime",
+   "upstream_check": "SHA-512 matches Alpine aports APKBUILD"
+  },
+  {
+   "file": "qtbase-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6113/qt6_6113/qt.qt6.6113.linux_gcc_64/6.11.3-0-202610220312qtbase-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "sha256": "ce282da4d8a83dc216ed96b715202872d655177189c16205dc5fab09b41a9f09",
+   "name": "Qt Base official binary package",
+   "version": "6.11.3-0-202610220312",
+   "licence": "LGPL-3.0-only (also GPL-2.0-or-later, GPL-3.0-only or commercial; used under LGPL-3.0-only)",
+   "role": "build",
+   "used_for": "the Qt Company build whose libraries the PySide6 wheel carries byte for byte: configure options (config_*.opt, config_*.summary), SBOMs, headers and CMake files for building compatible replacements",
+   "upstream_check": "SHA-1 matches the repository's .sha1"
+  },
+  {
+   "file": "qtsvg-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6113/qt6_6113/qt.qt6.6113.linux_gcc_64/6.11.3-0-202610220312qtsvg-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "sha256": "7b71eea32674d6ac8e9b5b1d3819f510c6081619ca440b6cac86fd970942cf7a",
+   "name": "Qt SVG official binary package",
+   "version": "6.11.3-0-202610220312",
+   "licence": "LGPL-3.0-only (also GPL-2.0-or-later, GPL-3.0-only or commercial; used under LGPL-3.0-only)",
+   "role": "build",
+   "used_for": "the Qt Company build whose libraries the PySide6 wheel carries byte for byte: configure options (config_*.opt, config_*.summary), SBOMs, headers and CMake files for building compatible replacements",
+   "upstream_check": "SHA-1 matches the repository's .sha1"
+  },
+  {
+   "file": "qtwayland-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6113/qt6_6113/qt.qt6.6113.linux_gcc_64/6.11.3-0-202610220312qtwayland-Linux-RHEL_9_6-GCC-Linux-RHEL_9_6-X86_64.7z",
+   "sha256": "510a61a415699e83a9d0431c7e3d4621e50776c7f57aefbe0f9a841132e2dd99",
+   "name": "Qt Wayland official binary package",
+   "version": "6.11.3-0-202610220312",
+   "licence": "LGPL-3.0-only (also GPL-2.0-or-later, GPL-3.0-only or commercial; used under LGPL-3.0-only)",
+   "role": "build",
+   "used_for": "the Qt Company build whose libraries the PySide6 wheel carries byte for byte: configure options (config_*.opt, config_*.summary), SBOMs, headers and CMake files for building compatible replacements",
+   "upstream_check": "SHA-1 matches the repository's .sha1"
+  },
+  {
+   "file": "qt5-3bc7aa8942d31739ac6ef48c460ad9d4f66153ec.tar.gz",
+   "url": "https://github.com/qt/qt5/archive/3bc7aa8942d31739ac6ef48c460ad9d4f66153ec.tar.gz",
+   "sha256": "0d742f30565a706f7b3fb8627ce106b871754fec9c3184991557bf0124641379",
+   "name": "Qt 6.11.3 superproject (qt5.git v6.11.3)",
+   "version": "v6.11.3 (3bc7aa8942d31739ac6ef48c460ad9d4f66153ec)",
+   "licence": "LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only (build scripts)",
+   "role": "build",
+   "used_for": "The Qt Company's CI build configuration (coin/) for the official binaries; this commit is the one the Qt 6.11.3 prebuilt package names",
+   "upstream_check": "archive pax comment names the commit; Qt's online repository Updates.xml gives 'sha1: 3bc7aa8942d31739ac6ef48c460ad9d4f66153ec' for qt.qt6.6113.linux_gcc_64",
+   "commit": "3bc7aa8942d31739ac6ef48c460ad9d4f66153ec"
+  },
+  {
+   "file": "icu-linux-Rhel8.6-x86_64.7z",
+   "url": "https://download.qt.io/online/qtsdkrepository/linux_x64/desktop/qt6_6113/qt6_6113/qt.qt6.6113.linux_gcc_64/6.11.3-0-202610220312icu-linux-Rhel8.6-x86_64.7z",
+   "sha256": "16f1e8f409bd9f0b248e36d10deab498d0c1b33d25e0a515a076b1f6b5a1ab28",
+   "name": "ICU official Qt binary package",
+   "version": "73.2",
+   "licence": "Unicode-3.0 (ICU)",
+   "role": "build",
+   "used_for": "the ICU 73.2 build in the wheel (identical apart from RPATH changed to RUNPATH)",
+   "upstream_check": "SHA-1 matches the repository's .sha1"
+  },
+  {
+   "file": "icu4c-73_2-src.tgz",
+   "url": "https://github.com/unicode-org/icu/releases/download/release-73-2/icu4c-73_2-src.tgz",
+   "sha256": "818a80712ed3caacd9b652305e01afc7fa167e6f2e94996da44b90c2ab604ce1",
+   "name": "ICU4C",
+   "version": "73.2",
+   "licence": "Unicode-3.0 (ICU)",
+   "role": "reference",
+   "used_for": "libicuuc, libicui18n, libicudata",
+   "upstream_check": "SHA-512 matches the release's SHASUM512.txt"
+  },
+  {
+   "file": "Python-3.13.18.tar.xz",
+   "url": "https://www.python.org/ftp/python/3.13.18/Python-3.13.18.tar.xz",
+   "sha256": "abb0102e6d4ae027509bcb82327d9dd85515b44a3ba8ad538cfc5e9847029f68",
+   "name": "CPython",
+   "version": "3.13.18",
+   "licence": "PSF-2.0",
+   "role": "reference",
+   "used_for": "the interpreter and reduced standard library",
+   "upstream_check": "SHA-256 pinned in python-build-standalone downloads.json"
+  },
+  {
+   "file": "python-build-standalone-e71e6429170678ded6b7c5033cb9a71254df6260.tar.gz",
+   "url": "https://github.com/astral-sh/python-build-standalone/archive/e71e6429170678ded6b7c5033cb9a71254df6260.tar.gz",
+   "sha256": "aac4c770bdc0cb225ef78ad2766f6b56e0a727288c90be93c483dd646bce6fd3",
+   "name": "python-build-standalone",
+   "version": "20261215 (e71e6429170678ded6b7c5033cb9a71254df6260)",
+   "licence": "MPL-2.0",
+   "role": "build",
+   "used_for": "build scripts and dependency pins of the interpreter",
+   "upstream_check": "archive pax comment names the commit; release 20261215 targets this commit",
+   "commit": "e71e6429170678ded6b7c5033cb9a71254df6260"
+  },
+  {
+   "file": "openssl-3.5.10.tar.gz",
+   "url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz",
+   "sha256": "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03",
+   "name": "OpenSSL",
+   "version": "3.5.10",
+   "licence": "Apache-2.0",
+   "role": "reference",
+   "used_for": "statically linked into the interpreter (_ssl, _hashlib)",
+   "upstream_check": "SHA-256 pinned in python-build-standalone downloads.json"
+  },
+  {
+   "file": "bzip2-1.0.8.tar.gz",
+   "url": "https://astral-sh.github.io/mirror/files/bzip2-1.0.8.tar.gz",
+   "sha256": "ab5a03176ee106d3f0fa90e381da478ddae405918153cca248e682cd0c4a2269",
+   "name": "bzip2",
+   "version": "1.0.8",
+   "licence": "bzip2-1.0.6",
+   "role": "reference",
+   "used_for": "statically linked into _bz2",
+   "upstream_check": "SHA-256 pinned in python-build-standalone downloads.json"
+  },
+  {
+   "file": "xz-5.8.5.tar.gz",
+   "url": "https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.gz",
+   "sha256": "7393bd41ebac79c9817547f27b599a55db5574978f5902453f5a9e6665fec789",
+   "name": "XZ Utils (liblzma)",
+   "version": "5.8.5",
+   "licence": "0BSD (liblzma)",
+   "role": "reference",
+   "used_for": "statically linked into _lzma",
+   "upstream_check": "SHA-256 pinned in python-build-standalone downloads.json"
+  },
+  {
+   "file": "zlib-1.4.tar.gz",
+   "url": "https://github.com/madler/zlib/releases/download/v1.4/zlib-1.4.tar.gz",
+   "sha256": "02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584",
+   "name": "zlib",
+   "version": "1.4",
+   "licence": "Zlib",
+   "role": "reference",
+   "used_for": "statically linked into zlib and binascii",
+   "upstream_check": "SHA-256 pinned in python-build-standalone downloads.json"
+  },
+  {
+   "file": "apache-tika-NOTICE.txt",
+   "url": "https://raw.githubusercontent.com/apache/tika/c29724782854bb5a319f4a1940d0828a58ace3f9/NOTICE.txt",
+   "sha256": "4cd09bac8d81bd34decf6b95fb23d42fc9b3d6b653ec4be8ef44674b692c97cd",
+   "name": "Apache Tika NOTICE",
+   "version": "c29724782854bb5a319f4a1940d0828a58ace3f9",
+   "licence": "Apache-2.0",
+   "role": "reference",
+   "used_for": "NOTICE of the Tika MIME type data compiled into libQt6Core",
+   "upstream_check": "commit named by Qt's qt_attribution.json"
+  }
+ ],
+ "alpine_aports": [
+  {
+   "path": "community/mimalloc2/APKBUILD",
+   "commit": "5a1a5dc3216a69e3cd66a57ee07cb5ef01b8be39",
+   "sha256": "bb2618381e98ef508b41697d9177b7d1fef6f61bf38543aa055b9e0002c3c54b",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/5a1a5dc3216a69e3cd66a57ee07cb5ef01b8be39/community/mimalloc2/APKBUILD"
+  },
+  {
+   "path": "community/mimalloc2/cmake-add-insecure-suffix.patch",
+   "commit": "5a1a5dc3216a69e3cd66a57ee07cb5ef01b8be39",
+   "sha256": "bbf09f82b9a187399f33f6cc4136bd088f475d769f385aa1f08d0850473b04ae",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/5a1a5dc3216a69e3cd66a57ee07cb5ef01b8be39/community/mimalloc2/cmake-add-insecure-suffix.patch"
+  },
+  {
+   "path": "main/musl/APKBUILD",
+   "commit": "8999cf56154b9bd09c995f293d8dfd3aa8001e3a",
+   "sha256": "3ded84b16ddfc4866ad69057d767d5539f8c390e07f42949f716e023b73bde25",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/8999cf56154b9bd09c995f293d8dfd3aa8001e3a/main/musl/APKBUILD"
+  },
+  {
+   "path": "main/musl/CVE-2025-26519.patch",
+   "commit": "8999cf56154b9bd09c995f293d8dfd3aa8001e3a",
+   "sha256": "ab382da2bb5e1cc32d8904be28fb13f8ad3ce813967bd4bf7f5b1c6baee33e17",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/8999cf56154b9bd09c995f293d8dfd3aa8001e3a/main/musl/CVE-2025-26519.patch"
+  },
+  {
+   "path": "main/musl/CVE-2026-40200.patch",
+   "commit": "8999cf56154b9bd09c995f293d8dfd3aa8001e3a",
+   "sha256": "1ee29f64f9ca8e8ad7c349779d661ff6b52126a27575d3586981357a52c406fb",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/8999cf56154b9bd09c995f293d8dfd3aa8001e3a/main/musl/CVE-2026-40200.patch"
+  },
+  {
+   "path": "main/musl/CVE-2026-6042.patch",
+   "commit": "8999cf56154b9bd09c995f293d8dfd3aa8001e3a",
+   "sha256": "1d0be2e72b9d5bd16546b923aa8af861d271322f01644716a81823bec4065c99",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/8999cf56154b9bd09c995f293d8dfd3aa8001e3a/main/musl/CVE-2026-6042.patch"
+  },
+  {
+   "path": "main/musl/getconf.c",
+   "commit": "8999cf56154b9bd09c995f293d8dfd3aa8001e3a",
+   "sha256": "d87d0cbb3690ae2c5d8cc218349fd8278b93855dd625deaf7ae50e320aad247c",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/8999cf56154b9bd09c995f293d8dfd3aa8001e3a/main/musl/getconf.c"
+  },
+  {
+   "path": "main/musl/getent.c",
+   "commit": "8999cf56154b9bd09c995f293d8dfd3aa8001e3a",
+   "sha256": "b25f32d306d542246e9358ef65cd67c12b3e3a77656bc467853d3b0c76b5fbbd",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/8999cf56154b9bd09c995f293d8dfd3aa8001e3a/main/musl/getent.c"
+  },
+  {
+   "path": "main/musl/handle-aux-at_base.patch",
+   "commit": "8999cf56154b9bd09c995f293d8dfd3aa8001e3a",
+   "sha256": "2a65e03b94217063d72fe998e5fb2e25cd01716078a3ba1b0ab574ab205111e6",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/8999cf56154b9bd09c995f293d8dfd3aa8001e3a/main/musl/handle-aux-at_base.patch"
+  },
+  {
+   "path": "main/musl/iconv.c",
+   "commit": "8999cf56154b9bd09c995f293d8dfd3aa8001e3a",
+   "sha256": "f79a2930a2e5bb0624321589edf8b889d1e9b603e01e6b7ae214616605b3fdd7",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/8999cf56154b9bd09c995f293d8dfd3aa8001e3a/main/musl/iconv.c"
+  },
+  {
+   "path": "main/musl/isatty-glibc-align.patch",
+   "commit": "8999cf56154b9bd09c995f293d8dfd3aa8001e3a",
+   "sha256": "1321d542b40921a4c248bb2d15dbd03fcbbf008c8725eb2043d3cab62faeba48",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/8999cf56154b9bd09c995f293d8dfd3aa8001e3a/main/musl/isatty-glibc-align.patch"
+  },
+  {
+   "path": "main/musl/ldconfig",
+   "commit": "8999cf56154b9bd09c995f293d8dfd3aa8001e3a",
+   "sha256": "b4a2c06db38742e8c42c3c9838b285a7d8cdac6c091ff3df5ff9a15f1e41b9c7",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/8999cf56154b9bd09c995f293d8dfd3aa8001e3a/main/musl/ldconfig"
+  },
+  {
+   "path": "main/musl/ldso-fix-non-functional-fix-to-early-dynamic-PAGE_SI.patch",
+   "commit": "8999cf56154b9bd09c995f293d8dfd3aa8001e3a",
+   "sha256": "7f5806124d4a89536e53a07bfe95fcd0a8f1b7a27fc0dfc89c78c724dea1c924",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/8999cf56154b9bd09c995f293d8dfd3aa8001e3a/main/musl/ldso-fix-non-functional-fix-to-early-dynamic-PAGE_SI.patch"
+  },
+  {
+   "path": "main/musl/loongarch64-add-bits-hwcap.h.patch",
+   "commit": "8999cf56154b9bd09c995f293d8dfd3aa8001e3a",
+   "sha256": "8849080b49dff046b1f29db24e54ffe6262b5884078091994db77efdafca2505",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/8999cf56154b9bd09c995f293d8dfd3aa8001e3a/main/musl/loongarch64-add-bits-hwcap.h.patch"
+  },
+  {
+   "path": "main/musl/loongarch64-add-fpu-and-simd-context-to-signal.h.patch",
+   "commit": "8999cf56154b9bd09c995f293d8dfd3aa8001e3a",
+   "sha256": "d73f85a90fe52930dd8b5d16cb7f3369a994918c0e41ae3c3dc9a25df4b45099",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/8999cf56154b9bd09c995f293d8dfd3aa8001e3a/main/musl/loongarch64-add-fpu-and-simd-context-to-signal.h.patch"
+  },
+  {
+   "path": "main/musl/loongarch64-Add-lsx-and-lasx-vector-structure-defini.patch",
+   "commit": "8999cf56154b9bd09c995f293d8dfd3aa8001e3a",
+   "sha256": "28efacd507c01b89e1725ed33723f3f9fdfe6cb83eb78ffea1e2acb7fda8a52c",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/8999cf56154b9bd09c995f293d8dfd3aa8001e3a/main/musl/loongarch64-Add-lsx-and-lasx-vector-structure-defini.patch"
+  },
+  {
+   "path": "main/musl/loongarch64-add-TLSDESC-support.patch",
+   "commit": "8999cf56154b9bd09c995f293d8dfd3aa8001e3a",
+   "sha256": "1efb4604e0b28b84e10faf37d17bad448510e73f6a3db89c8be47d38b9e85138",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/8999cf56154b9bd09c995f293d8dfd3aa8001e3a/main/musl/loongarch64-add-TLSDESC-support.patch"
+  },
+  {
+   "path": "main/musl/__stack_chk_fail_local.c",
+   "commit": "8999cf56154b9bd09c995f293d8dfd3aa8001e3a",
+   "sha256": "299a7d75a09de3e2e11e7fb4acc3182e4a14e868093d2f30938fce9bfcff13da",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/8999cf56154b9bd09c995f293d8dfd3aa8001e3a/main/musl/__stack_chk_fail_local.c"
+  },
+  {
+   "path": "main/zlib/APKBUILD",
+   "commit": "c973d294927355eac1d2a6e97d86e41fbab8ffda",
+   "sha256": "6a3c1cfd5f3670a84b1ad522d0007be2282b4fa2441b29273a12d32a86693ec3",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/c973d294927355eac1d2a6e97d86e41fbab8ffda/main/zlib/APKBUILD"
+  },
+  {
+   "path": "main/zlib/CVE-2026-85091.patch",
+   "commit": "c973d294927355eac1d2a6e97d86e41fbab8ffda",
+   "sha256": "110ff14375733173d8aa54574473424fbd7dfe4b81f1ca34a759c6fe14b15b14",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/c973d294927355eac1d2a6e97d86e41fbab8ffda/main/zlib/CVE-2026-85091.patch"
+  },
+  {
+   "path": "main/zstd/APKBUILD",
+   "commit": "5c2ddf18f193dafdd25ae7391d96c7e30766eecd",
+   "sha256": "7344ccab938fb86eb3eb437f1caa11c99ceca58c475b31458d3ab04cce2e2388",
+   "url": "https://gitlab.alpinelinux.org/alpine/aports/-/raw/5c2ddf18f193dafdd25ae7391d96c7e30766eecd/main/zstd/APKBUILD"
+  }
+ ]
+}

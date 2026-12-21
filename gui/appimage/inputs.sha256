@@ -2,7 +2,3 @@
 ff74eb4cbfedf13968cb04545b4626bbcd1c05bf976f7dbaa625cb5143ef44b7 https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.13.18%2B20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz
 c6a5c3b58bf55aef6e09a7de690ff6133335014ab81a7f22f56363ea08e8f6a3 https://files.pythonhosted.org/packages/91/23/9692f9b9a7cf89c0e8b99da228a728064aa827dc115b5dc974156bcf14fc/pyside6_essentials-6.11.3-cp310-abi3-manylinux_2_34_x86_64.whl
 e601c957011345c741b88f661a12486f478db881d6777bdf37e3dc7a8d3387c6 https://files.pythonhosted.org/packages/7c/4a/696e3a9ed26436b1b41ca22dd21e7bce214ba1a1e1dea5c84b5627444c65/shiboken6-6.11.3-cp310-abi3-manylinux_2_34_x86_64.whl
-aa154fc9070614bbe7921f89db11efd1dba7a1f3a41685958110e2230f9c0ca1 https://raw.githubusercontent.com/AppImage/type2-runtime/fedfad51acc2860b2916a1eef32ba4a500ff31ef/LICENSE
-da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768 https://raw.githubusercontent.com/qt/qtbase/v6.11.3/LICENSES/LGPL-3.0-only.txt
-8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903 https://raw.githubusercontent.com/qt/qtbase/v6.11.3/LICENSES/GPL-3.0-only.txt
-f3005e195ff74d8812cc1f182a1c446fab678d70a10e3dada497585befee5416 https://raw.githubusercontent.com/unicode-org/icu/release-73-2/icu4c/LICENSE

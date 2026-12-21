@@ -60,11 +60,13 @@ from this list.
 | `tests/test_install.py` | Original | MIT, The Leptron contributors |
 | `tests/test_self_releases.py` | Original standalone release discovery fixtures and CLI tests. | MIT, The Leptron contributors |
 | `tests/test_self_auth.py` | Original ephemeral release signing and trust fixtures. | MIT, The Leptron contributors |
+| `tests/test_launcher_notices.py` | Original consistency checks for Leptron Launcher's notices and source manifest. | MIT, The Leptron contributors |
 | `tests/test_self_lifecycle.py` | Original portable HTTPS fixture and installed CLI lifecycle tests. | MIT, The Leptron contributors |
 | `tests/test_releases.py` | Original | MIT, The Leptron contributors |
 | `tests/test_runtime_client.py` | Original | MIT, The Leptron contributors |
 | `tests/test_runtime_install.py` | Original | MIT, The Leptron contributors |
 | `gui/` | Original optional Qt Widgets frontend and development launcher. | MIT, The Leptron contributors |
+| `gui/appimage/notices/` | Third-party licence texts and notices shipped in Leptron Launcher's `licenses/`: copied unchanged, or for the Qt and CPython acknowledgements assembled verbatim, from the archives pinned in `gui/appimage/sources.json` by `gui/appimage/sources.py`. | Each file's own licence (see `gui/appimage/LICENSING.md`) |
 | `tests/gui/` | Original isolated frontend and CLI adapter tests. | MIT, The Leptron contributors |
 | `tests/test_self_contained.py` | Original | MIT, The Leptron contributors |
 | `tests/test_terms.py` | Original | MIT, The Leptron contributors |
