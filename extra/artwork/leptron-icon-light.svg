@@ -7,7 +7,7 @@
    stroke-linejoin="round"
    version="1.1"
    id="svg29"
-   sodipodi:docname="leptron-icon.svg"
+   sodipodi:docname="leptron-icon-light.svg"
    inkscape:version="1.4.4 (dcaf3e7d9e, 2026-05-05)"
    xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
    xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
@@ -26,8 +26,8 @@
      inkscape:pagecheckerboard="0"
      inkscape:deskcolor="#d1d1d1"
      inkscape:zoom="1.6484375"
-     inkscape:cx="256.30332"
-     inkscape:cy="256"
+     inkscape:cx="256.90995"
+     inkscape:cy="256.30332"
      inkscape:window-width="1616"
      inkscape:window-height="1080"
      inkscape:window-x="0"
@@ -190,6 +190,13 @@
          stroke="#095fda"
          stroke-width="8"
          id="path26" />
+      <ellipse
+         style="fill:#ffffff;stroke-width:0.454545;fill-opacity:1"
+         id="path1"
+         cx="-0.1378797"
+         cy="-0.4136169"
+         rx="91.133133"
+         ry="90.857391" />
       <circle
          cx="0"
          cy="0"

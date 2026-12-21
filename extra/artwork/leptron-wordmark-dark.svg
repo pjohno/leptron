@@ -7,7 +7,7 @@
    stroke-linejoin="round"
    version="1.1"
    id="svg30"
-   sodipodi:docname="leptron-wordmark.svg"
+   sodipodi:docname="leptron-wordmark-dark.svg"
    inkscape:version="1.4.4 (dcaf3e7d9e, 2026-05-05)"
    xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape"
    xmlns:sodipodi="http://sodipodi.sourceforge.net/DTD/sodipodi-0.dtd"
@@ -25,10 +25,10 @@
      inkscape:pageopacity="0.0"
      inkscape:pagecheckerboard="0"
      inkscape:deskcolor="#d1d1d1"
-     inkscape:zoom="1.7016129"
-     inkscape:cx="249.46919"
-     inkscape:cy="181.59242"
-     inkscape:window-width="1614"
+     inkscape:zoom="0.85080645"
+     inkscape:cx="176.30332"
+     inkscape:cy="258.5782"
+     inkscape:window-width="1343"
      inkscape:window-height="1080"
      inkscape:window-x="0"
      inkscape:window-y="0"
@@ -179,64 +179,6 @@
     </radialGradient>
   </defs>
   <g
-     id="Leptron-symbol"
-     transform="translate(120,124)">
-    <path
-       d="m -84,39 c -19,52 5,73 47,55 M 19,-89 c 55,-28 85,-2 72,43"
-       fill="none"
-       stroke="#006aff"
-       stroke-width="8"
-       id="path26" />
-    <circle
-       cx="0"
-       cy="0"
-       r="88"
-       fill="none"
-       stroke="#00ede0"
-       stroke-width="8"
-       id="circle26" />
-    <circle
-       cx="0"
-       cy="0"
-       r="78"
-       fill="none"
-       stroke="#00ede0"
-       stroke-width="4"
-       id="circle27" />
-    <circle
-       cx="0"
-       cy="0"
-       r="69"
-       fill="none"
-       stroke="#00ede0"
-       stroke-width="1.8"
-       id="circle28" />
-    <g
-       id="Script-l"
-       transform="matrix(0.44004052,0,0,0.44004052,-72.82194,-64.576197)">
-      <path
-         d="m 78,231 c -7,0 -8,-7 -1,-12 17,-12 34,-27 51,-45 11,-51 36,-102 66,-126 19,-15 40,-12 45,7 8,32 -24,82 -69,120 l -16,15 c -6,21 -5,42 8,48 13,7 28,-5 41,-19 6,-6 13,1 8,8 -18,23 -41,42 -64,32 -19,-8 -27,-29 -24,-49 -18,13 -34,24 -45,21 z m 81,-73 c 25,-27 49,-63 56,-86 4,-14 -1,-19 -10,-10 -18,17 -38,61 -46,96 z"
-         fill="#ffffff"
-         stroke="#030618"
-         stroke-width="0"
-         id="path28" />
-    </g>
-    <path
-       d="M -37,94 C 12,74 81,10 91,-46"
-       fill="none"
-       stroke="#006aff"
-       stroke-width="8"
-       id="path29" />
-    <circle
-       cx="91"
-       cy="-46"
-       r="12"
-       fill="#006aff"
-       stroke="#030618"
-       stroke-width="0"
-       id="circle29" />
-  </g>
-  <g
      transform="matrix(1.0476326,0,0,1.0476326,211.63847,167.25207)"
      id="g30">
     <g
@@ -272,4 +214,71 @@
       </cc:Work>
     </rdf:RDF>
   </metadata>
+  <g
+     transform="matrix(1.0165472,0,0,1.0165472,116.45086,122.28104)"
+     id="g29">
+    <g
+       id="Leptron-symbol">
+      <path
+         d="m -84,39 c -19,52 5,73 47,55 M 19,-89 c 55,-28 85,-2 72,43"
+         fill="none"
+         stroke="#006aff"
+         stroke-width="8"
+         id="path26" />
+      <circle
+         style="fill:#071432;fill-opacity:1;stroke-width:0.454545"
+         id="path1"
+         cx="-0.13787459"
+         cy="-0.13787459"
+         r="90.581642" />
+      <circle
+         cx="0"
+         cy="0"
+         r="88"
+         fill="none"
+         stroke="#00ede0"
+         stroke-width="8"
+         id="circle26" />
+      <circle
+         cx="0"
+         cy="0"
+         r="78"
+         fill="none"
+         stroke="#00ede0"
+         stroke-width="4"
+         id="circle27" />
+      <circle
+         cx="0"
+         cy="0"
+         r="69"
+         fill="none"
+         stroke="#00ede0"
+         stroke-width="1.8"
+         id="circle28" />
+      <g
+         id="Script-l"
+         transform="matrix(0.44599015,0,0,0.44599015,-72.221051,-66.598719)">
+        <path
+           d="m 78,231 c -7,0 -8,-7 -1,-12 17,-12 34,-27 51,-45 11,-51 36,-102 66,-126 19,-15 40,-12 45,7 8,32 -24,82 -69,120 l -16,15 c -6,21 -5,42 8,48 13,7 28,-5 41,-19 6,-6 13,1 8,8 -18,23 -41,42 -64,32 -19,-8 -27,-29 -24,-49 -18,13 -34,24 -45,21 z m 81,-73 c 25,-27 49,-63 56,-86 4,-14 -1,-19 -10,-10 -18,17 -38,61 -46,96 z"
+           fill="#ffffff"
+           stroke="#030618"
+           stroke-width="0"
+           id="path28" />
+      </g>
+      <path
+         d="M -37,94 C 12,74 81,10 91,-46"
+         fill="none"
+         stroke="#006aff"
+         stroke-width="8"
+         id="path29" />
+      <circle
+         cx="91"
+         cy="-46"
+         r="12"
+         fill="#006aff"
+         stroke="#030618"
+         stroke-width="0"
+         id="circle29" />
+    </g>
+  </g>
 </svg>
