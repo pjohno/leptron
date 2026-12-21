@@ -3,8 +3,7 @@
 Status on 21 December 2026: **the technical licensing work (O1–O5) is done
 and the maintainer has decided M1–M8 (see "Maintainer decisions").** The
 corresponding source is the fourth payload of every published release.
-Nothing has been published. One provenance item stays open until the CI log
-arrives (M7), and the interpretations recorded under "Remaining legal
+Nothing has been published. M7 is closed. The interpretations recorded under "Remaining legal
 uncertainty" are not legal advice. This file is for the maintainer and is not
 shipped. It is an engineering inventory, not a legal certification.
 
@@ -25,7 +24,7 @@ checksum (recorded per entry in `sources.json`).
 
 | Binary input (`inputs.sha256`) | Provenance established by |
 |---|---|
-| `runtime-x86_64` (AppImage type2-runtime) | The `continuous` release asset has exactly our SHA-256 (GitHub asset digest) and the release targets commit `fedfad51acc2860b2916a1eef32ba4a500ff31ef`, built by CI run 39320578745 (push to main, success, 19 October 2026). The binary embeds that commit. Its build recipe at that commit pins libfuse 3.15.0 and squashfuse 0.5.2 by SHA-256 and builds in `alpine:3.21`. The Alpine packages linked were read from aports `3.21-stable` as of the build date: zlib 1.3.2-r1 (`c973d294`), zstd 1.5.6-r2 (`5c2ddf18`), musl 1.2.5-r11 (`8999cf56`), mimalloc2 2.1.7-r0 (`5a1a5dc3`), clang 19.1.4. These agree with the binary's own version constants (`inflate 1.3.2`, `1.5.6`, `Alpine clang version 19.1.4`). These Alpine revisions are **inferred, not yet confirmed**: the CI job log (job 118293253809) lists the installed packages exactly, but it needs a GitHub login and expires around 17 January 2027 (see M7). |
+| `runtime-x86_64` (AppImage type2-runtime) | The `continuous` release asset has exactly our SHA-256 (GitHub asset digest) and the release targets commit `fedfad51acc2860b2916a1eef32ba4a500ff31ef`, built by CI run 39320578745 (push to main, success, 19 October 2026). The binary embeds that commit. Its build recipe at that commit pins libfuse 3.15.0 and squashfuse 0.5.2 by SHA-256 and builds in `alpine:3.21`. The Alpine packages linked were read from aports `3.21-stable` as of the build date: zlib 1.3.2-r1 (`c973d294`), zstd 1.5.6-r2 (`5c2ddf18`), musl 1.2.5-r11 (`8999cf56`), mimalloc2 2.1.7-r0 (`5a1a5dc3`), clang 19.1.4. These agree with the binary's own version constants (`inflate 1.3.2`, `1.5.6`, `Alpine clang version 19.1.4`). CI job 118293253809 confirmed all five versions, including clang19 revision 19.1.4-r0 (M7). |
 | `cpython-3.13.18+20261215-…-install_only_stripped.tar.gz` | The python-build-standalone release 20261215 asset has our SHA-256 and the release targets commit `e71e6429170678ded6b7c5033cb9a71254df6260`. Its `downloads.json` pins CPython 3.13.18, OpenSSL 3.5.10, bzip2 1.0.8, xz 5.8.5 and zlib 1.4 by SHA-256, matching the shipped binaries' version strings. Its full distribution's `PYTHON.json` lists the licences per extension. `_ssl` and `_hashlib` are built into the interpreter, so OpenSSL is statically linked. |
 | PySide6 Essentials and Shiboken6 6.11.3 wheels | Pinned on PyPI. Every Qt library and plugin in the wheel is **byte-identical** to The Qt Company's official Qt 6.11.3 RHEL 9.6 packages (`qt.qt6.6113.linux_gcc_64`, SHA-1s published beside them). Those packages name qt5.git commit `3bc7aa8942d31739ac6ef48c460ad9d4f66153ec` (tag v6.11.3) and carry their configure options and SBOMs. The ICU 73.2 libraries match the Qt ICU package except for 9 bytes (RPATH changed to RUNPATH by the wheel). The Qt source archives match download.qt.io's `md5sums.txt`, and the PySide source matches its published `.sha256`. |
 
@@ -227,7 +226,7 @@ maintainer has decided that this is not required.
   elected text present in the shipped notices; the PSF summary of changes
   now names python-build-standalone's patches instead of calling the
   interpreter unchanged. No licensing conflict was found.
-- **M7 · CI log.** Still open; see below.
+- **M7 · CI log.** Closed on 21 December 2026.
 - **M8 · Development builds.** Internal development builds need no published
   source. Every build intended for redistribution, including alpha, beta,
   prerelease and release-candidate builds, is built with `--sources` and
@@ -235,34 +234,30 @@ maintainer has decided that this is not required.
   unversioned image's `NOTICES.md` says it is internal and not for
   redistribution.
 
-## Open: M7 · runtime CI log
+## M7 · runtime CI log (closed)
 
-The Alpine package revisions in the runtime (zlib 1.3.2-r1, zstd 1.5.6-r2,
-musl 1.2.5-r11, mimalloc2 2.1.7-r0, clang 19.1.4) remain **inferred** until
-the log is checked. The log needs a GitHub login (any account) and expires
-around **17 January 2027**.
+On 21 December 2026, `sources.py ci-log` verified all five Alpine 3.21
+packages against the [type2-runtime job log](https://github.com/AppImage/type2-runtime/actions/runs/39320578745/job/118293253809)
+for commit `fedfad51acc2860b2916a1eef32ba4a500ff31ef`.
 
-- Job: https://github.com/AppImage/type2-runtime/actions/runs/39320578745/job/118293253809
-- Download, with the GitHub CLI logged in:
+| Package | Installed version |
+|---|---|
+| zlib-static | 1.3.2-r1 |
+| zstd-static | 1.5.6-r2 |
+| musl-dev | 1.2.5-r11 |
+| mimalloc2-dev | 2.1.7-r0 |
+| clang19 | 19.1.4-r0 |
 
-  ```sh
-  gh api repos/AppImage/type2-runtime/actions/jobs/118293253809/logs > type2-runtime-job-118293253809.log
-  sha256sum type2-runtime-job-118293253809.log
-  ```
+The private evidence directory `phase3f/licensing-o5/` holds the original
+log. Its SHA-256 matches `runtime_build.log_sha256` in `sources.json`:
 
-  or in a browser: open the job page while logged in, then the gear menu,
-  **View raw logs**, and save the page.
-- Check it (prints the log's SHA-256; exit 1 on any mismatch):
+`b7ef27950ff358619a262a8ce0afc12960d19c2351d0feae4748e2abc1dc871b`
 
-  ```sh
-  python3 gui/appimage/sources.py ci-log --log type2-runtime-job-118293253809.log
-  ```
+To repeat the check from the repository root, set `EVIDENCE` to that directory.
 
-When it matches, keep the log with the private evidence, record its SHA-256
-in `sources.json` (`runtime_build.log_sha256`) and change `status` there and
-the wording above from "inferred" to "confirmed". If it does not match,
-correct `sources.json` (and the Alpine recipe pins), regenerate the notices
-and rebuild the source archive.
+```sh
+python3 gui/appimage/sources.py ci-log --log "$EVIDENCE/type2-runtime-job-118293253809.log"
+```
 
 ## Remaining legal uncertainty (for final review)
 

@@ -435,9 +435,9 @@
    "zstd-static": "1.5.6-r2",
    "musl-dev": "1.2.5-r11",
    "mimalloc2-dev": "2.1.7-r0",
-   "clang19": "19.1.4"
+   "clang19": "19.1.4-r0"
   },
-  "status": "inferred from Alpine aports 3.21-stable history at the build date and the binary's version constants; not yet confirmed by the CI log",
-  "log_sha256": null
+  "status": "confirmed by type2-runtime CI job 118293253809 on 21 December 2026",
+  "log_sha256": "b7ef27950ff358619a262a8ce0afc12960d19c2351d0feae4748e2abc1dc871b"
  }
 }
