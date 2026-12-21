@@ -3,6 +3,8 @@
 """Qualify Leptron Launcher's first run on a real desktop session, using disposable homes.
 
     python3 -I tests/gui/launcher_qa.py [--work DIR] [--cache DIR]
+    python3 -I tests/gui/launcher_qa.py --prepare DIR      # build host only
+    python3 -I tests/gui/launcher_qa.py --prebuilt DIR     # any desktop
 
 Builds two signed releases (0.1.0-qa.1 and 0.1.0-qa.2) from a private copy of this
 checkout with a temporary key, checks their checksums, signatures and reproducibility,
@@ -236,18 +238,72 @@ def mismatch(work, releases):
     print("mismatch: passed", flush=True)
 
 
+def cli_checks(work, releases, signers):
+    """Everything except the desktop: verification, the carried installer, the release installer, rollback."""
+    for folder, version in ((releases["a"], A), (releases["b"], B)):
+        manifest = folder / f"leptron-{version}.tar.gz.sha256"
+        subprocess.run(["sha256sum", "--quiet", "-c", manifest.name], cwd=folder, check=True)
+        with manifest.open("rb") as data:
+            subprocess.run(["ssh-keygen", "-Y", "verify", "-f", str(signers), "-I", "leptron-release",
+                            "-n", "leptron-release", "-s", str(manifest) + ".sig"], stdin=data, check=True,
+                           stdout=subprocess.DEVNULL)
+    home = fresh_home(work, "cli-only")
+    env = {"HOME": str(home), "PATH": "/usr/bin:/bin"}
+    image = releases["a"] / f"Leptron-Launcher-{A}-x86_64.AppImage"
+    subprocess.run([str(image), "--appimage-extract"], cwd=str(home), check=True, stdout=subprocess.DEVNULL)
+    carried = home / "squashfs-root/cli"
+    # Exactly what the Launcher runs on first run in a new home with a signed image.
+    reply = json.loads(subprocess.run(
+        ["/bin/sh", str(carried / f"leptron-{A}.install.sh"), "--json", "--bootstrap-trust",
+         str(carried / f"leptron-{A}.tar.gz")], env=env, cwd="/", stdout=subprocess.PIPE, check=True).stdout)
+    assert reply["state"] == "installed" and reply["trust"] == "established", reply
+    shutil.rmtree(home / "squashfs-root")
+    subprocess.run(["sh", str(releases["b"] / f"leptron-{B}.install.sh"), "--json"], env=env, cwd="/",
+                   check=True, stdout=subprocess.DEVNULL)
+    record = json.loads((home / f".local/share/leptron/versions/{B}/INSTALL-RECORD.json").read_text())
+    launcher = releases["b"] / f"Leptron-Launcher-{B}-x86_64.AppImage"
+    assert record["launcher_sha256"] == hashlib.sha256(launcher.read_bytes()).hexdigest()
+    for expected in (A, B):
+        script = home / ".local/share/leptron/current/install.sh"
+        subprocess.run(["sh", str(script), "--rollback", "--json"], env=env, cwd="/", check=True,
+                       stdout=subprocess.DEVNULL)
+        assert json.loads(cli(home, "self", "status", "--json"))["active_version"] == expected
+    print("cli-only: signatures, carried installer with trust, release install and rollback passed", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--work", type=Path)
     parser.add_argument("--cache", type=Path, default=ROOT / "dist/appimage-inputs")
+    parser.add_argument("--prepare", type=Path, help="only build and verify the releases into this new folder")
+    parser.add_argument("--prebuilt", type=Path, help="use releases from --prepare (for hosts without Rust)")
+    parser.add_argument("--cli-only", action="store_true", help="skip the desktop scenarios")
     args = parser.parse_args()
-    Atspi.init()
+    if args.prepare:
+        args.prepare.mkdir()
+        releases, signers = build(args.prepare, args.cache.resolve())
+        shutil.rmtree(args.prepare / "source")
+        shutil.rmtree(args.prepare / "a-again")
+        for key in args.prepare.glob("release-key*"):
+            key.unlink()  # The temporary private key never leaves the build host.
+        print("prepared", args.prepare, flush=True)
+        return
+    if not args.cli_only:
+        Atspi.init()
     with tempfile.TemporaryDirectory(prefix="leptron-launcher-qa-", dir=args.work) as tmp:
         work = Path(tmp)
         start = time.monotonic()
-        releases, signers = build(work, args.cache.resolve())
+        if args.prebuilt:
+            releases = {name: args.prebuilt.resolve() / name for name in ("a", "b")}
+            signers = args.prebuilt.resolve() / "allowed_signers"
+        else:
+            releases, signers = build(work, args.cache.resolve())
         image = releases["a"] / f"Leptron-Launcher-{A}-x86_64.AppImage"
         print("image", image.stat().st_size, hashlib.sha256(image.read_bytes()).hexdigest(), flush=True)
+        cli_checks(work, releases, signers)
+        if args.cli_only:
+            print(f"all passed in {time.monotonic() - start:.1f} s", flush=True)
+            return
         if not os.environ.get("QA_ONLY_MISMATCH"):
             first_run(work, releases["a"], signers)
             first_run(work, releases["a"], signers, take_over=True)
