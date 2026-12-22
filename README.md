@@ -48,7 +48,7 @@ installed system-wide and no root access is needed.
 ```sh
 leptron runtime install 0.5.0     # install a Lepton Runtime
 leptron library create            # create an Android Library (or: library use PATH)
-leptron install GAME.apk          # add an APK, APKM or XAPK to the Library
+leptron install GAME.apk          # add an APK, APKM, XAPK or ZIP to the Library
 leptron list                      # the apps in the Library
 leptron run com.example.game      # play, without Steam
 leptron steam add com.example.game   # add to Steam (exit Steam first)

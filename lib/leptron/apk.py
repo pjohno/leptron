@@ -278,7 +278,7 @@ def read_container(path, suffix, verifier, locale):
         names = extraction_entries(archive, path.name)
         apk_names = sorted(name for name in names if name.lower().endswith(".apk"))
         if not apk_names:
-            raise ValueError("The container has no APKs.")
+            raise ValueError("The file holds no Android app (no APK files).")
         if suffix == ".apkm" and ("base.apk" not in apk_names or not all(map(FLAT_APK.fullmatch, apk_names))):
             raise ValueError("APKM requires base.apk and flat split APK filenames.")
         for index, name in enumerate(apk_names):
@@ -358,12 +358,20 @@ def verifier_metadata(verifier):
     return {"tool": "apksigner", "version": version or None, "scope": "all-apks"}
 
 
+# Containers unwrapped on import. Download sites often serve XAPKs as .zip.
+CONTAINER_SUFFIXES = (".xapk", ".zip")
+
+
 def inspect(path, locale=None, *, verify_signatures=True):
     """Validate the container and report content without importing or normalising it."""
     path = Path(path).expanduser().absolute()
     suffix = path.suffix.lower()
-    if suffix not in (*fmt.FORMATS, ".xapk"):
-        raise ValueError("Choose an APK, APKM or XAPK file.")
+    if suffix not in (*fmt.FORMATS, *CONTAINER_SUFFIXES):
+        raise ValueError("Choose an APK, APKM, XAPK or ZIP file.")
+    # A .zip is read exactly as an XAPK: what is inside decides (base APK,
+    # splits, OBBs), and a ZIP with no APKs is refused.
+    if suffix == ".zip":
+        suffix = ".xapk"
     fmt.regular(path)
     verifier = shutil.which("apksigner") if verify_signatures else None
     try:

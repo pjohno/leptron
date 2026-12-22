@@ -6,7 +6,8 @@ Mode. For what each button does, see [launcher.md](launcher.md).
 
 **You need:** a Steam Deck signed in to Steam, an internet connection, a few
 GiB free, and the Android games you want to play as `.apk`, `.apkm` or
-`.xapk` files.
+`.xapk` files. A download that arrives as a `.zip` holding the game's APKs
+works too.
 
 <!-- Video: the whole setup, start to finish -->
 

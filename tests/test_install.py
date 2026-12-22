@@ -612,12 +612,12 @@ class Purge(Installer):
                           literal["launcher_label_source"]),
                          ("Literal application", "literal", "Alias override", "literal"))
         self.assertEqual(literal["package"], base["package"])
-        for suffix in ("apkm", "xapk"):
+        for suffix in ("apkm", "xapk", "zip"):
             archive = self.work / f"package.{suffix}"
             with zipfile.ZipFile(archive, "w") as stream:
                 stream.write(fixtures / "base.apk", "base.apk")
                 stream.write(fixtures / "fr.apk", "fr.apk")
-                if suffix == "xapk":
+                if suffix != "apkm":
                     stream.writestr("Android/obb/org.lepton.label_fixture/main.42.org.lepton.label_fixture.obb", b"obb")
             self.assertEqual(inspect(archive)["data"]["name"], "Example Library")
             localized = inspect(archive, "--locale", "fr-CA")["data"]
@@ -626,7 +626,17 @@ class Purge(Installer):
                              ("Bibliothèque exemple", "split:fr.apk", "Lanceur exemple"))
             self.assertEqual(inspect(archive, "--locale", "de-DE")["data"]["name"], "Example Library")
             self.assertEqual(localized["splits"], {"fr.apk": "config.fr"})
-            self.assertEqual(len(localized["obbs"]), int(suffix == "xapk"))
+            self.assertEqual(len(localized["obbs"]), int(suffix != "apkm"))
+            self.assertEqual(localized["format"], ".apkm" if suffix == "apkm" else ".xapk")
+        empty = self.work / "download.zip"
+        with zipfile.ZipFile(empty, "w") as stream:
+            stream.writestr("readme.txt", "no app here")
+        refused = inspect(empty, check=3)
+        self.assertEqual(refused["reason"], "invalid-package")
+        self.assertIn("no Android app", refused["message"])
+        other = self.work / "package.rar"
+        other.write_bytes(b"x")
+        self.assertIn("ZIP", inspect(other, check=3)["message"])
 
         malformed = self.work / "malformed.apk"
         malformed.write_text("not a ZIP")
@@ -720,7 +730,8 @@ class Purge(Installer):
         call, root = self.transaction_cli()
         package = "org.lepton.label_fixture"
         fixtures = ROOT / "tests/fixtures/labels"
-        file = self.work / "fixture.xapk"
+        # Download sites often serve XAPKs as .zip: same reading, same result.
+        file = self.work / "fixture.zip"
         asset = f"main.42.{package}.obb"
         with zipfile.ZipFile(file, "w") as stream:
             stream.write(fixtures / "base.apk", package + ".apk")

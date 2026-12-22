@@ -225,7 +225,7 @@ changes. Never automatically retry.
   can be selected with `library use PATH`. It is not converted or repaired.
 - `leptron library disconnect` clears only Leptron's selection.
 - `leptron inspect FILE [--locale TAG] [--json]` reads APK, APKM and XAPK
-  metadata including package, display name, launcher label, version, ABI,
+  (also as `.zip`) metadata including package, display name, launcher label, version, ABI,
   split and XAPK OBB inventory. Package identity comes from the literal
   manifest package. The application label is the catalogue display name;
   a resolved launcher label is reported separately. Unresolved application
@@ -256,7 +256,9 @@ changes. Never automatically retry.
 ## Application transactions
 
 - `install FILE [--name NAME] [--obb FILE]` adds an APK, APKM or XAPK
-  to the selected Library. Lepton installs it into Android at first launch.
+  to the selected Library. An XAPK may also be named `.zip`, as download
+  sites often serve it: what is inside decides, and a ZIP without an APK is
+  refused. Lepton installs it into Android at first launch.
   The installation preview and stored result include `library.path` and
   `library.id` in JSON. Compare both with the displayed catalogue and pass
   the reviewed `plan` to `--expect` when confirming the same file.

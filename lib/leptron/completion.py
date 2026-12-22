@@ -21,7 +21,7 @@ from pathlib import Path
 SHELLS = ("bash", "zsh", "fish")
 HERE = Path(__file__).resolve().parent / "completions"
 SCRIPT_NAMES = {"bash": "leptron.bash", "zsh": "_leptron", "fish": "leptron.fish"}
-APK_TYPES = (".apk", ".apkm", ".xapk")
+APK_TYPES = (".apk", ".apkm", ".xapk", ".zip")
 BUNDLE_TYPES = (".tar.gz",)
 DEADLINE = 0.75
 HIDDEN = {"__complete"}

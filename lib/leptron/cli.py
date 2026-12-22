@@ -1557,7 +1557,7 @@ def build_parser():
         sub.set_defaults(handler=cmd_application)
         parsers[("library", name)] = sub
 
-    inspection = commands.add_parser("inspect", help="read metadata from an APK, APKM or XAPK")
+    inspection = commands.add_parser("inspect", help="read metadata from an APK, APKM, XAPK or ZIP")
     inspection.add_argument("file", metavar="FILE")
     inspection.add_argument("--locale", metavar="TAG", help="prefer a language, for example fr-CA")
     add_json(inspection)
@@ -1574,7 +1574,7 @@ def build_parser():
         command.set_defaults(handler=cmd_catalogue)
         parsers[(name,)] = command
 
-    for name, help_text in (("install", "add an APK, APKM or XAPK to the Library"),
+    for name, help_text in (("install", "add an APK, APKM, XAPK or ZIP to the Library"),
                             ("update", "stage an app update, cancel a candidate or restore a previous APK")):
         command = commands.add_parser(name, help=help_text)
         command.add_argument("file", metavar="FILE" if name == "install" else "FILE|APP")

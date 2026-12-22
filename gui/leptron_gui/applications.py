@@ -256,7 +256,7 @@ class Applications(QWidget):
         self.phase = "choose"
         self.host.management.controls()
         path, _ = QFileDialog.getOpenFileName(
-            self, "Update application" if update else "Import application", "", "Android packages (*.apk *.apkm *.xapk)",
+            self, "Update application" if update else "Import application", "", "Android packages (*.apk *.apkm *.xapk *.zip)",
             options=QFileDialog.Option.DontUseNativeDialog)
         if path:
             self.preview(["update" if update else "install", path])

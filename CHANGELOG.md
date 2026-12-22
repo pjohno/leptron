@@ -5,6 +5,7 @@ Leptron uses semantic versioning. Builds before the first release are
 
 ## 0.1.0-dev.24 (unreleased)
 
+- Accept an XAPK named `.zip`, as download sites often serve it; the contents decide.
 - Show profile backups in a compact table with full backup IDs and a deletion hint.
 
 ## 0.1.0-dev.23 (unreleased)

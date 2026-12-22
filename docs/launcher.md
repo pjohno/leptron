@@ -40,7 +40,8 @@ check for updates: use repository `pjohno/leptron` and the file pattern
 
 The list shows the apps in the Library, their versions and their Runtimes.
 
-- **Import application**: choose an APK, APKM or XAPK. Check the package ID,
+- **Import application**: choose an APK, APKM or XAPK (also offered as a
+  `.zip` by some download sites). Check the package ID,
   version, signature and Library, then confirm. A failed signature check blocks
   the import. Only use **Import unverified** for files you trust. Android
   installs the app the first time it starts.
@@ -64,7 +65,7 @@ The list shows the apps in the Library, their versions and their Runtimes.
   selected Runtime and shows the Steam account for you to check. Removing can
   affect several accounts, and keeps the app's data.
 - **Add to menu** / **Remove from menu**: a desktop menu entry for the app.
-- **Update application**: choose a newer APK, APKM or XAPK. Check the version
+- **Update application**: choose a newer APK, APKM, XAPK or `.zip`. Check the version
   and signer, then confirm. Android installs the update at the next Play.
 - **Uninstall**: removes the app from the Library. Its data is kept under
   **Saved data**.
