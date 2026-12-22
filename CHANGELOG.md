@@ -5,6 +5,7 @@ Leptron uses semantic versioning. Builds before the first release are
 
 ## 0.1.0-dev.24 (unreleased)
 
+- Read app names and icons from large resource tables (up to 64 MiB, such as the Play Store's).
 - Runtimes page: **Download official runtimes** (was **Install runtime**) and a new
   **Install runtime from file** for local bundles, asking before an unsigned one.
 - Accept an XAPK named `.zip`, as download sites often serve it; the contents decide.

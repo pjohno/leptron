@@ -24,8 +24,8 @@ MAX_CONTAINER_ENTRIES = 10000
 MAX_CENTRAL_DIRECTORY = 64 * 1024 ** 2
 SIGNER = re.compile(r"^Signer (?:#\d+|\(minSdkVersion=[^\r\n]+\)) certificate SHA-256 digest: ([a-f0-9]{64})[ \t]*$",
                     re.MULTILINE | re.IGNORECASE)
-TABLE_LIMIT = 24 * 1024 * 1024
-SPLIT_TABLE_LIMIT = 48 * 1024 * 1024
+TABLE_LIMIT = 64 * 1024 * 1024   # as the APK reader (resources.rs)
+SPLIT_TABLE_LIMIT = 128 * 1024 * 1024
 MAX_SPLIT_TABLES = 64
 FLAT_APK = re.compile(r"[A-Za-z0-9_.-]+\.apk")
 

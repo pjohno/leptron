@@ -6,8 +6,9 @@ use std::fs::File;
 use std::io::Read;
 use zip::ZipArchive;
 
-const TABLE_LIMIT: u64 = 24 * 1024 * 1024;
-const TOTAL_LIMIT: u64 = 48 * 1024 * 1024;
+// Large Google apps (the Play Store: about 40 MiB) carry big resource tables.
+const TABLE_LIMIT: u64 = 64 * 1024 * 1024;
+const TOTAL_LIMIT: u64 = 128 * 1024 * 1024;
 const MAX_SPLITS: usize = 64;
 
 pub struct Text {
