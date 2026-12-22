@@ -37,11 +37,11 @@ works too.
 
 The Lepton Runtime is the Steam compatibility tool that runs Android.
 
-1. Open the **Runtimes** page and choose **Install runtime**.
+1. Open the **Runtimes** page and choose **Download official runtimes**.
 2. Pick the newest version, and **Steam** as the location.
 3. Choose **Download and review**, check what it shows, then **Install**.
 
-<!-- Screenshot: Install runtime -->
+<!-- Screenshot: Download official runtimes -->
 
 ## 4. Add a game
 
@@ -76,7 +76,7 @@ a few seconds to save, but can't make it save.
   file. Saves are kept; the update is installed at the next start.
 - **Update Leptron:** Leptron > **Check for updates**. To update the Launcher
   itself, download a newer AppImage.
-- **New Runtime versions:** Runtimes > **Install runtime**. Each game keeps its
+- **New Runtime versions:** Runtimes > **Download official runtimes**. Each game keeps its
   own Runtime until you change it.
 - **Remove a game:** Applications > **Uninstall** keeps its saves under
   **Saved data**, where **Delete…** removes them for good.

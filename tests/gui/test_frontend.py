@@ -187,6 +187,55 @@ else:
         self.assertFalse(page.job.busy)
         self.assertIn("Outcome unknown", page.message.text())
 
+    def test_runtime_from_file_asks_before_unsigned_and_reports(self):
+        from unittest.mock import patch
+        from leptron_gui import runtimes
+        w = self.window(ROOT / "bin/leptron")
+        wait_until(w.refresh.isEnabled)
+        page = w.runtimes
+        self.assertEqual(page.install.text(), "Download official runtimes")
+        self.assertEqual(page.from_file.text(), "Install runtime from file")
+        page.operations = ["install-signed", "remove-registered"]
+        page.steam = False
+        w.management.controls()
+        self.assertTrue(page.from_file.isEnabled())
+        bundle = "/tmp/lepton-x86_64-v0.5.0-dev.61.tar.gz"
+        with patch.object(runtimes.QFileDialog, "getOpenFileName", return_value=(bundle, "")), \
+                patch.object(runtimes.FileDialog, "exec", return_value=1), \
+                patch.object(page.job, "start") as start:
+            page.choose_file()
+            start.assert_called_once_with(runtime_args=["install", bundle, "--standalone"], digest=None)
+            self.assertEqual(page.phase, "file")
+            self.assertFalse(page.from_file.isEnabled())
+            unsigned = dict(status="confirmation-required", reason="unsigned", message="Not signed")
+            QTimer.singleShot(0, lambda: self.app.activeModalWidget().defaultButton().click())
+            page.received(unsigned, "")
+            self.assertEqual(start.call_count, 1)
+            self.assertIn("Cancelled", page.message.text())
+            page.choose_file()
+
+            def consent():
+                box = self.app.activeModalWidget()
+                next(b for b in box.buttons() if b.text() == "Install anyway").click()
+
+            QTimer.singleShot(0, consent)
+            page.received(unsigned, "")
+            start.assert_called_with(runtime_args=["install", bundle, "--standalone", "--accept-unsigned"],
+                                     digest=None)
+            # Already accepted: a second confirmation request is not asked again.
+            page.received(unsigned, "")
+            self.assertIn("Not signed", page.message.text())
+            page.phase, page.args = "file", ["install", bundle, "--standalone", "--accept-unsigned"]
+            done = dict(status="ok", dry_run=False, plan={}, installed=dict(root="/rt/lepton_dev61"),
+                        runtime=dict(version="v0.5.0-dev.61"), check=dict(status="ok"))
+            page.received(done, "")
+            self.assertIn("Runtime v0.5.0-dev.61 installed.", page.message.text())
+            self.assertFalse(page.uncertain)
+        page.phase = "file"
+        page.received(dict(status="error", reason="installer", message="Installer failed"), "")
+        self.assertTrue(page.uncertain)
+        self.assertFalse(page.from_file.isEnabled())
+
     def private_home(self):
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)

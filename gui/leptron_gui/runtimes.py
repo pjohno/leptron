@@ -6,7 +6,7 @@ import re
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout,
+    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
     QHBoxLayout, QGridLayout, QMessageBox, QProgressBar, QPushButton, QScrollArea,
     QVBoxLayout, QWidget,
 )
@@ -22,7 +22,7 @@ def location(place):
 class InstallDialog(QDialog):
     def __init__(self, parent, releases, steam):
         super().__init__(parent)
-        self.setWindowTitle("Install runtime")
+        self.setWindowTitle("Download official runtimes")
         self.setMinimumWidth(360)
         self.releases = releases
         form = QFormLayout(self)
@@ -70,6 +70,31 @@ class InstallDialog(QDialog):
         self.note.setText(text)
 
 
+class FileDialog(QDialog):
+    """Where to install a Runtime bundle file. The CLI verifies the bundle
+    (checksums, and the signature when there is one) before installing."""
+
+    def __init__(self, parent, path, steam):
+        super().__init__(parent)
+        self.setWindowTitle("Install runtime from file")
+        self.setMinimumWidth(360)
+        form = QFormLayout(self)
+        name = label(os.path.basename(path))
+        name.setToolTip(path)
+        form.addRow("Bundle", name)
+        self.destination = QComboBox()
+        if steam:
+            self.destination.addItem("Steam", "steam")
+        self.destination.addItem("User", "standalone")
+        form.addRow("Install location", self.destination)
+        form.addRow(label("Leptron checks the bundle before installing it. Existing versions stay installed."))
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        buttons.addButton("Install", QDialogButtonBox.ButtonRole.AcceptRole)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+
 class Runtimes(QWidget):
     def __init__(self, host, cli):
         super().__init__()
@@ -83,9 +108,12 @@ class Runtimes(QWidget):
         outer = QVBoxLayout(self)
         top = QHBoxLayout()
         top.addWidget(label("Installed runtimes", True), 1)
-        self.install = QPushButton("Install runtime")
+        self.install = QPushButton("Download official runtimes")
         self.install.clicked.connect(self.browse)
         top.addWidget(self.install)
+        self.from_file = QPushButton("Install runtime from file")
+        self.from_file.clicked.connect(self.choose_file)
+        top.addWidget(self.from_file)
         outer.addLayout(top)
         self.status = label()
         outer.addWidget(self.status)
@@ -118,9 +146,11 @@ class Runtimes(QWidget):
         box.deleteLater()
 
     def controls(self, ready):
-        self.progress.setVisible(self.phase in ("available", "prepare", "execute"))
+        self.progress.setVisible(self.phase in ("available", "prepare", "execute", "file"))
         enabled = ready and not self.uncertain
         self.install.setEnabled(enabled and "install-signed" in self.operations)
+        # A bundle file uses the CLI's plain install: it verifies, then installs.
+        self.from_file.setEnabled(enabled and bool(self.operations))
         for button in self.buttons:
             button.setEnabled(enabled and "remove-registered" in self.operations)
 
@@ -176,6 +206,59 @@ class Runtimes(QWidget):
         if self.install.isEnabled():
             self.run("available", ["available", "--prereleases"], "Checking available versions…")
 
+    def choose_file(self):
+        if not self.from_file.isEnabled():
+            return
+        self.phase = "choose"
+        self.host.management.controls()
+        path, _ = QFileDialog.getOpenFileName(self, "Install runtime from file", "",
+                                              "Lepton Runtime bundles (*.tar.gz)",
+                                              options=QFileDialog.Option.DontUseNativeDialog)
+        if not path:
+            self.finish()
+            return
+        dialog = FileDialog(self, path, self.steam)
+        if dialog.exec():
+            self.run("file", ["install", os.path.abspath(path), "--" + dialog.destination.currentData()],
+                     "Checking and installing the runtime. Please keep Leptron open.")
+        else:
+            self.finish()
+        dialog.deleteLater()
+
+    def unsigned(self, data):
+        """The bundle is intact but has no signature: install only if the person trusts it."""
+        self.phase = "confirm"
+        self.host.management.controls()
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Unsigned runtime")
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setText("This runtime is not signed, so Leptron cannot prove who made it.")
+        box.setInformativeText(self.args[1] + "\n\nIts checksums show it is not damaged. "
+                               "Install it only if you trust where it came from.")
+        accept = box.addButton("Install anyway", QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Cancel))
+        box.exec()
+        box.deleteLater()
+        if box.clickedButton() != accept:
+            self.finish("Cancelled. No installation was changed.")
+            return
+        self.run("file", [*self.args, "--accept-unsigned"],
+                 "Checking and installing the runtime. Please keep Leptron open.")
+
+    def file_installed(self, data):
+        installed, entry = data["installed"], data.get("runtime") or {}
+        if data["dry_run"] is not False or not os.path.isabs(installed["root"]):
+            raise ValueError
+        name = str(entry.get("version") or installed.get("tool_id") or os.path.basename(installed["root"]))
+        text = f"Runtime {name} installed."
+        check = data.get("check")
+        if check and check.get("status") != "ok":
+            text += " Its check did not pass: " + str(check.get("message") or check.get("reason"))
+        if self.args[2] == "--steam":
+            text += " Restart Steam to refresh its compatibility tools."
+        self.finish(text, refresh=True)
+
     def remove(self, row):
         if self.phase or self.uncertain or not self.host.refresh.isEnabled():
             return
@@ -214,7 +297,11 @@ class Runtimes(QWidget):
         if self.host.closing:
             self.finish()
             return
-        executing = self.phase == "execute"
+        executing = self.phase in ("execute", "file")
+        if (self.phase == "file" and not error and data["status"] == "confirmation-required"
+                and data.get("reason") == "unsigned" and "--accept-unsigned" not in self.args):
+            self.unsigned(data)
+            return
         if error or data["status"] != "ok":
             reason = (data or {}).get("reason")
             detail = error or data["message"]
@@ -226,6 +313,8 @@ class Runtimes(QWidget):
         try:
             if self.phase == "available":
                 self.choose(data["releases"])
+            elif self.phase == "file":
+                self.file_installed(data)
             elif executing:
                 self.completed(data)
             else:

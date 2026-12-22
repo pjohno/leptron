@@ -85,16 +85,22 @@ is uncertain, wait for any activity to finish, then Refresh.
 Lists the installed Lepton Runtimes, their versions and where they are. Hover
 over a version to see its folder.
 
-- **Install runtime**: fetches the list of releases (**Include prereleases**
+- **Download official runtimes**: fetches the list of releases (**Include prereleases**
   shows more). Choose a version and an install location; **Steam** is offered
   when Steam is installed. **Download and review** downloads the release and
   checks its signature; check the version, folder and Steam registration, then
   choose **Install**. A new version installs beside the existing ones.
+- **Install runtime from file**: choose a bundle you built or downloaded
+  (`NAME.tar.gz`, with `NAME.install.sh` and `NAME.tar.gz.sha256` beside it)
+  and an install location. Leptron checks the bundle before installing it.
+  A bundle without a signature (for example one you built yourself) only
+  installs after you choose **Install anyway**; a bad signature is always
+  refused.
 - **Remove**: checks the selected Runtime and asks you to confirm.
 
 Restart Steam after installing or removing a Runtime, so it sees the change.
 
-<!-- Screenshot: Install runtime dialog -->
+<!-- Screenshot: Download official runtimes dialog -->
 
 ## Leptron
 
