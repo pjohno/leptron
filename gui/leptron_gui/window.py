@@ -3,7 +3,7 @@
 """Leptron management and runtime inventory."""
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTemporaryDir
+from PySide6.QtCore import Qt, QTemporaryDir, QTimer
 from PySide6.QtGui import QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QHBoxLayout, QListWidget, QMainWindow, QProgressBar, QPushButton,
@@ -149,6 +149,8 @@ class Window(QMainWindow):
             else:
                 self.management.controls()
                 self.present()
+                # A newer CLI in this Launcher is offered once everything has loaded.
+                QTimer.singleShot(0, self.management.offer_update)
 
     def present(self):
         unconfigured = bool(self.library and self.library.get("state") == "unconfigured")

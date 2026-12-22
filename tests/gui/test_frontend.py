@@ -40,6 +40,11 @@ class Frontend(unittest.TestCase):
         os.environ.clear()
         os.environ.update(HOME=cls.home.name, PATH=original["PATH"], QT_QPA_PLATFORM="offscreen")
         cls.app = QApplication.instance() or QApplication([])
+        # A changed CLI restarts the Launcher by itself (os.execv): never in tests.
+        from unittest.mock import patch
+        cls.relaunch = patch("leptron_gui.management.Management.relaunch")
+        cls.relaunch.start()
+        cls.addClassCleanup(cls.relaunch.stop)
 
     def setUp(self):
         self.cli = Path(self.home.name) / "fake CLI ; $"
@@ -206,6 +211,7 @@ else:
             page.choose_file()
             start.assert_called_once_with(runtime_args=["install", bundle, "--standalone"], digest=None)
             self.assertEqual(page.phase, "file")
+            self.assertIn("This could take several minutes.", page.message.text())
             self.assertFalse(page.from_file.isEnabled())
             unsigned = dict(status="confirmation-required", reason="unsigned", message="Not signed")
             QTimer.singleShot(0, lambda: self.app.activeModalWidget().defaultButton().click())
@@ -833,6 +839,10 @@ emit(operation=op, digest='a'*64, active_version=target, previous_version='2.0',
             ['self', 'check', '--prereleases', '--json'],
             ['self', 'update', '--prereleases', '--dry-run', '--json'],
             ['self', 'update', '--prereleases', '--yes', '--expect', 'a'*64, '--json']])
+        self.assertIn("Restarting Leptron Launcher", page.message.text())
+        relaunch = type(page).relaunch
+        relaunch.reset_mock()
+        wait_until(lambda: relaunch.called)
         self.assertTrue(page.restart.isVisible())
         self.assertTrue(page.quit.isVisible())
         self.assertFalse(any(w.isEnabled() for w in (page.check, page.install, page.rollback, page.host.refresh)))
@@ -1025,24 +1035,103 @@ emit(operation=op, digest='a'*64, active_version=target, previous_version='2.0',
         self.assertIn("requires a signed checksum manifest", page.message.text())
         self.assertEqual(w.home.currentWidget(), page)
 
-    def test_launcher_offers_its_matching_cli_when_versions_differ(self):
+    def choose_dialog_button(self, role):
+        """Every message box answers at once with its button of ROLE."""
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QMessageBox
+        clicked = patch.object(QMessageBox, "clickedButton",
+                               lambda box: next(b for b in box.buttons() if box.buttonRole(b) == role))
+        execute = patch.object(QMessageBox, "exec", lambda box: 0)
+        for item in (clicked, execute):
+            item.start()
+            self.addCleanup(item.stop)
+        return clicked, execute
+
+    def test_launcher_offers_a_newer_carried_cli_at_start_and_remembers_not_now(self):
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QMessageBox
+        from leptron_gui import launcher
         home = self.private_home()
         release, log = self.fake_release(home / "image")
+        asked = []
+        real = QMessageBox.setText
+        spy = patch.object(QMessageBox, "setText", lambda box, text: (asked.append(text), real(box, text))[1])
+        spy.start()
+        self.addCleanup(spy.stop)
+        clicked, execute = self.choose_dialog_button(QMessageBox.ButtonRole.RejectRole)
         w = Window(str(ROOT / "bin/leptron"), release)
         self.addCleanup(w.close)
         w.show()
-        wait_until(w.refresh.isEnabled)
+        wait_until(lambda: launcher.declined() == "9.9.9")
         m = w.management
+        self.assertTrue(any("Update the CLI now?" in text for text in asked))
+        self.assertIn("Not now", m.message.text())
+        self.assertFalse(log.exists())
         self.assertNotEqual(w.home.currentWidget(), w.first_run)
         self.assertTrue(m.matching.isVisibleTo(m))
         self.assertIn("9.9.9", m.mismatch.text())
+        self.assertEqual(m.match.text(), "Install CLI 9.9.9")
+        # Declined: not asked again at the next start, but the button still installs it.
+        asked.clear()
+        w2 = Window(str(ROOT / "bin/leptron"), release)
+        self.addCleanup(w2.close)
+        w2.show()
+        wait_until(w2.refresh.isEnabled)
+        QApplication.processEvents()
+        self.assertFalse(any("Update the CLI now?" in text for text in asked))
+        clicked.stop(), execute.stop()
         self.accept_dialogs()
-        m.match.click()
-        wait_until(lambda: m.locked)
-        self.assertTrue(m.restart.isVisibleTo(m))
-        self.assertIn("matching CLI", m.message.text())
+        relaunch = type(w2.management).relaunch
+        relaunch.reset_mock()
+        w2.management.match.click()
+        wait_until(lambda: w2.management.locked)
+        self.assertIn("Restarting Leptron Launcher", w2.management.message.text())
+        self.assertFalse(w2.refresh.isEnabled())
+        wait_until(lambda: relaunch.called)
         self.assertEqual(log.read_text().splitlines()[1:], ["--json", str(release["archive"])])
-        self.assertFalse(w.refresh.isEnabled())
+        self.assertFalse(w2.refresh.isEnabled())
+
+    def test_accepting_the_start_up_offer_installs_and_restarts(self):
+        from unittest.mock import patch
+        home = self.private_home()
+        release, log = self.fake_release(home / "image")
+        self.accept_dialogs()
+        restart = patch("leptron_gui.management.Management.relaunch")
+        relaunch = restart.start()
+        self.addCleanup(restart.stop)
+        w = Window(str(ROOT / "bin/leptron"), release)
+        self.addCleanup(w.close)
+        w.show()
+        wait_until(lambda: relaunch.called)
+        self.assertEqual(log.read_text().splitlines()[1:], ["--json", str(release["archive"])])
+
+    def test_an_older_carried_cli_is_not_offered_at_start(self):
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QMessageBox
+        home = self.private_home()
+        release, log = self.fake_release(home / "image", version="0.0.1")
+        with patch.object(QMessageBox, "exec", side_effect=AssertionError("asked")):
+            w = Window(str(ROOT / "bin/leptron"), release)
+            self.addCleanup(w.close)
+            w.show()
+            wait_until(w.refresh.isEnabled)
+            QApplication.processEvents()
+        m = w.management
+        self.assertTrue(m.matching.isVisibleTo(m))
+        self.assertIn("older than the installed", m.mismatch.text())
+        self.assertEqual(m.match.text(), "Install older CLI 0.0.1")
+        self.assertFalse(log.exists())
+
+    def test_cli_version_precedence(self):
+        from leptron_gui.launcher import newer
+        self.assertTrue(newer("0.1.0-dev.35", "0.1.0-dev.34"))
+        self.assertTrue(newer("0.1.0-dev.35", "0.1.0-dev.9"))
+        self.assertTrue(newer("0.1.0", "0.1.0-dev.35"))
+        self.assertTrue(newer("v1.0.0", "0.9.9"))
+        self.assertFalse(newer("0.1.0-dev.35", "0.1.0-dev.35"))
+        self.assertFalse(newer("0.1.0-dev.35", "0.1.0"))
+        self.assertFalse(newer("0.1.0-rc.1", "0.1.0-rc.1.1"))
+        self.assertFalse(newer("not a version", "0.1.0"))
 
     def test_launcher_without_a_carried_cli_or_with_the_same_version(self):
         w = self.window(ROOT / "bin/leptron")

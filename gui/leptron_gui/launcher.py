@@ -18,6 +18,56 @@ VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?")
 LIMIT = 1024 * 1024
 
 
+def version_key(version):
+    """Semantic-version precedence: a release outranks its prereleases, and
+    numeric identifiers compare as numbers (dev.35 > dev.9)."""
+    version = version.lstrip("v")
+    core, _, pre = version.partition("-")
+    numbers = tuple(int(part) for part in core.split("."))
+    if not pre:
+        return numbers, (1,)
+    parts = tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in pre.split("."))
+    return numbers, (0, parts)
+
+
+def newer(carried, installed):
+    """Whether the carried CLI version is newer than the installed one."""
+    try:
+        if not VERSION.fullmatch(carried.lstrip("v")) or not VERSION.fullmatch(installed.lstrip("v")):
+            return False
+        return version_key(carried) > version_key(installed)
+    except (AttributeError, ValueError):
+        return False
+
+
+def state_file():
+    """The Launcher's own small state, apart from the CLI's folders."""
+    base = os.environ.get("XDG_STATE_HOME") or ""
+    return (Path(base) if os.path.isabs(base) else Path.home() / ".local/state") / "leptron-launcher/launcher.json"
+
+
+def declined():
+    """The carried CLI version the person chose not to install now, or None."""
+    try:
+        value = json.loads(state_file().read_text(encoding="utf-8")).get("declined_cli")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if isinstance(value, str) else None
+
+
+def decline(version):
+    """Remember not to offer VERSION again at start-up. Failing to remember only
+    means asking again next time."""
+    path = state_file()
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps({"declined_cli": version}) + "\n", encoding="utf-8")
+        os.replace(temporary, path)
+    except OSError:
+        pass
+
+
 def data_dir():
     base = os.environ.get("XDG_DATA_HOME") or ""
     return (Path(base) if os.path.isabs(base) else Path.home() / ".local/share") / "leptron"

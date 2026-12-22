@@ -5,6 +5,10 @@ Leptron uses semantic versioning. Builds before the first release are
 
 ## 0.1.0-dev.24 (unreleased)
 
+- Launcher: say that installing a Runtime can take several minutes.
+- Launcher: offer to update the CLI at start-up when the Launcher carries a newer one.
+- Launcher: restart by itself after the CLI changes (update, rollback or matching CLI), instead of
+  waiting for a click on Restart.
 - Read app names and icons from large resource tables (up to 64 MiB, such as the Play Store's).
 - Runtimes page: **Download official runtimes** (was **Install runtime**) and a new
   **Install runtime from file** for local bundles, asking before an unsigned one.

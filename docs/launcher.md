@@ -110,9 +110,13 @@ Shows the versions of the Launcher and of the installed `leptron` command.
   confirm. **Include prereleases** needs a fresh check.
 - **Roll back**: returns to the previous version kept on this computer.
 - **Install the matching CLI**: installs the `leptron` command carried in this
-  Launcher, if it differs from the installed one.
+  Launcher, if it differs from the installed one. When the carried one is
+  newer, Leptron Launcher also asks at start-up: **Update** installs it and
+  restarts the Launcher; **Not now** doesn't ask again for that version. The
+  previous CLI is kept, so **Roll back** returns to it.
 - **Recheck installation**: reads the installation again after an interrupted
   change.
 
-After an update, choose **Restart Leptron Launcher**. If an update was
-interrupted, see [INSTALL.md](../INSTALL.md) for recovery.
+After an update, a rollback or installing the matching CLI, Leptron Launcher
+restarts by itself to use the new command. If it cannot, choose **Restart
+Leptron Launcher**. If an update was interrupted, see [INSTALL.md](../INSTALL.md) for recovery.

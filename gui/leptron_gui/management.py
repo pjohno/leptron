@@ -4,13 +4,17 @@
 import os
 import sys
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox, QGroupBox, QHBoxLayout, QLabel, QMessageBox, QProgressBar,
     QPushButton, QVBoxLayout, QWidget,
 )
 
 from .client import Query
+
+# Long enough to read that the Launcher is restarting.
+RESTART_DELAY = 600
+from . import launcher
 from .launcher import Installer, explain
 
 PACKAGED = (os.path.isfile(os.path.join(os.path.dirname(sys.executable), "qt.conf"))
@@ -40,6 +44,8 @@ class Management(QWidget):
         self.installer.completed.connect(self.matched)
         self.info = self.target = self.phase = None
         self.locked = self.uncertain = False
+        # The start-up offer of a newer carried CLI is made once per start.
+        self.offered = False
         outer = QVBoxLayout(self)
         outer.setSpacing(14)
         header = QHBoxLayout()
@@ -63,7 +69,7 @@ class Management(QWidget):
         self.mismatch = label()
         row.addWidget(self.mismatch, 1)
         self.match = QPushButton(f"Install CLI {release['version']}" if release else "")
-        self.match.clicked.connect(self.install_matching)
+        self.match.clicked.connect(lambda: self.install_matching())
         row.addWidget(self.match)
         self.matching.hide()
         outer.addWidget(self.matching)
@@ -143,10 +149,14 @@ class Management(QWidget):
         self.quit.setVisible(self.locked)
         release, cli = self.host.release, self.host.cli_version
         self.matching.setVisible(bool(release and cli and cli != release["version"]) or self.installer.busy)
-        if release and cli:
+        if release and cli and launcher.newer(cli, release["version"]):
+            self.mismatch.setText(f"This Launcher carries Leptron {release['version']}, older than the installed "
+                                  f"CLI {cli}. Installing it would go back to the older version.")
+            self.match.setText(f"Install older CLI {release['version']}")
+        elif release and cli:
             self.mismatch.setText(f"This Launcher carries Leptron {release['version']}; the installed CLI is "
-                                  f"{cli}. Different versions work for now. Install the matching CLI to "
-                                  f"use them together.")
+                                  f"{cli}. Install the matching CLI to use them together.")
+            self.match.setText(f"Install CLI {release['version']}")
         self.match.setEnabled(bool(ready and not self.installer.busy))
         ready = ready and not self.installer.busy
         usable = bool(ready and self.info and not self.info.get("recovery_required"))
@@ -254,7 +264,7 @@ class Management(QWidget):
                 self.version.setText(f"CLI {target} · Managed installation")
                 self.previous.setText(data["previous_version"])
                 self.available.setText("Update installed." if op == "update" else "Rollback complete.")
-                self.report("Restart Leptron Launcher to use the active CLI. The Launcher itself is unchanged.")
+                self.restart_soon("The active CLI changed.")
         else:
             plan = data["plan"]
             old = self.info["running_version"]
@@ -283,7 +293,7 @@ class Management(QWidget):
         box.setTextFormat(Qt.TextFormat.PlainText)
         box.setText(f"{action} the Leptron CLI from {old} to {target}?")
         kind = "Verified release" if authentication == "verified" else "Local development build"
-        box.setInformativeText(f"{kind}. You’ll need to restart Leptron Launcher afterwards.")
+        box.setInformativeText(f"{kind}. Leptron Launcher restarts by itself afterwards.")
         accept = box.addButton(action, QMessageBox.ButtonRole.AcceptRole)
         box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Cancel))
         box.exec()
@@ -325,22 +335,58 @@ class Management(QWidget):
                 msg += " Refresh to review the installation."
         self.report(msg, detail)
 
-    def install_matching(self):
+    def idle(self):
+        """Nothing is loading, changing or running, so a question can be asked."""
+        host = self.host
+        first_run = getattr(host, "first_run", None)
+        return not (self.phase or self.locked or self.installer.busy or any(q.busy for q in host.queries)
+                    or getattr(host, "waiting", None) or host.runtimes.phase or host.apps.phase
+                    or host.setup.phase or (first_run and first_run.phase)
+                    or host.apps.play.pid or host.apps.play.active)
+
+    def offer_update(self):
+        """Once per start: offer the carried CLI when it is newer than the
+        installed one, unless the person said Not now to that version."""
+        release, cli = self.host.release, self.host.cli_version
+        if (self.offered or not release or not cli or not launcher.newer(release["version"], cli)
+                or launcher.declined() == release["version"] or not self.idle()):
+            return
+        self.offered = True
+        self.install_matching(offered=True)
+
+    def install_matching(self, offered=False):
         release, cli = self.host.release, self.host.cli_version
         if not release or not cli or self.phase or self.locked or self.installer.busy:
             return
         box = QMessageBox(self)
-        box.setWindowTitle("Install the matching CLI")
         box.setTextFormat(Qt.TextFormat.PlainText)
-        box.setText(f"Install Leptron {release['version']} from this Launcher?")
-        box.setInformativeText(f"The installed CLI {cli} is kept as the previous version, so you can roll "
-                               f"back. Leptron's normal installer checks the files first. You’ll need to "
-                               f"restart Leptron Launcher afterwards.")
-        accept = box.addButton("Install", QMessageBox.ButtonRole.AcceptRole)
-        box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Cancel))
+        if offered:
+            box.setWindowTitle("Update the Leptron CLI")
+            box.setText(f"This Launcher carries Leptron {release['version']}; you have {cli}. "
+                        f"Update the CLI now?")
+            box.setInformativeText("Your terminal and Steam shortcuts use the same leptron command. The "
+                                   f"installed CLI {cli} is kept as the previous version, so you can roll "
+                                   "back. Leptron's normal installer checks the files first, then Leptron "
+                                   "Launcher restarts by itself.")
+            accept = box.addButton("Update", QMessageBox.ButtonRole.AcceptRole)
+            box.setDefaultButton(accept)
+            box.addButton("Not now", QMessageBox.ButtonRole.RejectRole)
+        else:
+            box.setWindowTitle("Install the matching CLI")
+            box.setText(f"Install Leptron {release['version']} from this Launcher?")
+            box.setInformativeText(f"The installed CLI {cli} is kept as the previous version, so you can roll "
+                                   f"back. Leptron's normal installer checks the files first, then Leptron "
+                                   f"Launcher restarts by itself.")
+            accept = box.addButton("Install", QMessageBox.ButtonRole.AcceptRole)
+            box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Cancel))
         box.exec()
+        box.deleteLater()
         if box.clickedButton() != accept:
-            self.report("Cancelled. No changes made.")
+            if offered:
+                launcher.decline(release["version"])
+                self.report(f"Not now. You can install CLI {release['version']} from this page later.")
+            else:
+                self.report("Cancelled. No changes made.")
             return
         self.report("Installing the matching CLI. Please keep Leptron Launcher open.")
         self.installer.start(release)
@@ -358,8 +404,17 @@ class Management(QWidget):
         else:
             self.locked = True
             self.version.setText(f"CLI {reply['active_version']} · Managed installation")
-            self.report("Restart Leptron Launcher to use the matching CLI.", reply.get("message", ""))
+            self.restart_soon("The matching CLI is installed.", reply.get("message", ""))
         self.controls()
+
+    def restart_soon(self, text, detail=""):
+        """A changed CLI needs a fresh Launcher: everything stays disabled
+        (locked) and the Launcher restarts by itself. The Restart button
+        remains only in case restarting fails."""
+        if self.host.closing:
+            return
+        self.report(text + " Restarting Leptron Launcher…", detail)
+        QTimer.singleShot(RESTART_DELAY, lambda: None if self.host.closing else self.relaunch())
 
     def relaunch(self):
         for job in self.host.jobs:

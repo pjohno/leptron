@@ -220,7 +220,8 @@ class Runtimes(QWidget):
         dialog = FileDialog(self, path, self.steam)
         if dialog.exec():
             self.run("file", ["install", os.path.abspath(path), "--" + dialog.destination.currentData()],
-                     "Checking and installing the runtime. Please keep Leptron open.")
+                     "Checking and installing the runtime. Please wait and keep Leptron open. "
+                     "This could take several minutes.")
         else:
             self.finish()
         dialog.deleteLater()
@@ -244,7 +245,8 @@ class Runtimes(QWidget):
             self.finish("Cancelled. No installation was changed.")
             return
         self.run("file", [*self.args, "--accept-unsigned"],
-                 "Checking and installing the runtime. Please keep Leptron open.")
+                 "Checking and installing the runtime. Please wait and keep Leptron open. "
+                 "This could take several minutes.")
 
     def file_installed(self, data):
         installed, entry = data["installed"], data.get("runtime") or {}
@@ -398,7 +400,9 @@ class Runtimes(QWidget):
             self.finish("Cancelled. No installation was changed.")
             return
         self.plan = plan
-        self.run("execute", self.args, "Applying the confirmed change. Please keep Leptron open.", digest)
+        text = ("Installing the runtime. Please wait and keep Leptron open. This could take several minutes."
+                if self.args[0] == "install" else "Applying the confirmed change. Please keep Leptron open.")
+        self.run("execute", self.args, text, digest)
 
     def completed(self, data):
         if data["digest"] != self.job.digest:
