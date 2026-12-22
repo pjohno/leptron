@@ -953,8 +953,6 @@ def steam_text(args, result):
             lines.append("It shares its data with 'leptron run {}'.".format(result["package"]))
             if result["reused_compatdata"]:
                 lines.append("Steam kept data from an earlier shortcut with this name; the app uses its own App Profile.")
-        elif result["kind"] == "google-play":
-            lines.append("Games installed from Google Play keep their data in this shortcut.")
         else:
             lines.append("It keeps its data in Steam (it is not in the Android Library). Keep {} where it is: the "
                          "shortcut points to it.".format(result["target"]))
@@ -1017,11 +1015,15 @@ def steam_text(args, result):
         if not row["runtime_installed"]:
             stale.append(row)
     lines = ui.columns(rows) if len(rows) > 1 else ["No Steam shortcuts use a Lepton Runtime."]
+    if any(row["kind"] == "google-play" for row in result["shortcuts"]):
+        lines += ["", "\"{}\" no longer starts: add the Play Store APK to the Library instead. Remove the old "
+                  "shortcut with 'leptron steam remove --google-play' (Steam closed); its data is kept.".format(
+                      next(row["name"] for row in result["shortcuts"] if row["kind"] == "google-play"))]
+        stale = [row for row in stale if row["kind"] != "google-play"]
     if stale:
         lines.append("")
         for row in stale:
-            which = ("--google-play" if row["kind"] == "google-play"
-                     else row["package"] if row["kind"] == "library" else row["target"])
+            which = row["package"] if row["kind"] == "library" else row["target"]
             lines.append("\"{}\" will not start: its Lepton Runtime is not installed. Fix it with 'leptron steam "
                          "update {}' (Steam closed).".format(row["name"], which))
     if not result["complete"]:
@@ -1745,10 +1747,8 @@ def build_parser():
     steam_commands = steam_group.add_subparsers(dest="steam_command", metavar="COMMAND", parser_class=Parser)
     steam_commands.required = True
     adding = steam_commands.add_parser(
-        "add", help="add a Steam shortcut for a Library app, an APK file or Google Play (Steam must be closed)")
+        "add", help="add a Steam shortcut for a Library app or an APK file (Steam must be closed)")
     adding.add_argument("app", metavar="APP|FILE", nargs="?")
-    adding.add_argument("--google-play", action="store_true",
-                        help="add Google Play (Lepton Runtimes with Google apps only)")
     adding.add_argument("--name", help="the name shown in Steam (default: the app's name)")
     adding.add_argument("--runtime", metavar="R", help="the Lepton Runtime (default: the app's own)")
     adding.add_argument("--steam-account", metavar="ACCOUNT", help="Steam account ID or name, when there are several")
@@ -1760,7 +1760,6 @@ def build_parser():
     art = steam_commands.add_parser(
         "artwork", help="add or renew an app's Steam artwork, e.g. after an update (Steam must be closed)")
     art.add_argument("app", metavar="APP|FILE", nargs="?")
-    art.add_argument("--google-play", action="store_true", help="the Google Play shortcut")
     art.add_argument("--refresh", action="store_true", help="render the generated artwork again")
     art.add_argument("--artwork", metavar="KIND=FILE", action="append",
                      help="use your own image: portrait, horizontal, hero, logo or icon (repeatable)")
@@ -1768,17 +1767,18 @@ def build_parser():
     updating_steam = steam_commands.add_parser(
         "update", help="point an app's Steam shortcuts at its Lepton Runtime (Steam must be closed)")
     updating_steam.add_argument("app", metavar="APP|FILE", nargs="?")
-    updating_steam.add_argument("--google-play", action="store_true", help="the Google Play shortcut")
     updating_steam.add_argument("--runtime", metavar="R", help="this Lepton Runtime instead of the app's own")
     updating_steam.add_argument("--dry-run", action="store_true", help="show what would change")
     removing_steam = steam_commands.add_parser("remove", help="remove an app's Steam shortcuts (Steam must be closed)")
     removing_steam.add_argument("app", metavar="APP|FILE", nargs="?")
-    removing_steam.add_argument("--google-play", action="store_true", help="the Google Play shortcut")
+    removing_steam.add_argument("--google-play", action="store_true",
+                                help="the old Google Play (Lepton) shortcut earlier versions added")
     removing_steam.add_argument("--dry-run", action="store_true", help="show what would be removed")
     removing_steam.add_argument("--expect", metavar="DIGEST", help="require the reviewed Library shortcuts")
     listing_steam = steam_commands.add_parser("list", help="list the Steam shortcuts that use a Lepton Runtime")
     listing_steam.add_argument("app", metavar="APP|FILE", nargs="?")
-    listing_steam.add_argument("--google-play", action="store_true", help="only the Google Play shortcut")
+    listing_steam.add_argument("--google-play", action="store_true",
+                               help="only the old Google Play (Lepton) shortcut")
     for name, sub in (("add", adding), ("update", updating_steam), ("remove", removing_steam),
                       ("list", listing_steam), ("artwork", art)):
         add_json(sub)

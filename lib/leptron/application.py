@@ -1228,23 +1228,12 @@ def steam_add(args):
     from leptron import artwork
     from leptron import steam_shortcuts as shortcuts
     root = steam_folder()
-    extra = []
     chosen = package = None
     images = artwork_choices(args)
     if getattr(args, "expect", None) is not None and not args.runtime:
         raise transactions.Refusal("runtime-choice-required", "Choose a Runtime for this shortcut.")
-    if args.google_play:
-        if args.app:
-            raise transactions.Refusal("invalid-options", "Give either APP or --google-play.")
-        tool, desc = pick_runtime(args, "launch", "Google Play", lambda d: d.get("gapps") is True
-                                  and d.get("steam_registered"))
-        if desc.get("gapps") is not True:
-            raise transactions.Refusal("runtime-without-google-play", "This Lepton Runtime has no Google Play. Choose "
-                                       "one with Google apps (GApps) with --runtime.")
-        kind, target, name = "google-play", shortcuts.google_play_target(), args.name or shortcuts.GOOGLE_PLAY_NAME
-        package = shortcuts.GOOGLE_PLAY_PACKAGE
-    elif not args.app:
-        raise transactions.Refusal("invalid-options", "Name the app to add, or use --google-play.")
+    if not args.app:
+        raise transactions.Refusal("invalid-options", "Name the app to add.")
     else:
         external = external_file(args.app)
         library_root = None
@@ -1270,9 +1259,6 @@ def steam_add(args):
         if not args.dry_run:
             steam_closed(args)
         user, account = shortcuts.select_user(root, args.steam_account, ui.choose if ui.interactive(args) else None)
-        if kind == "google-play":
-            launch = shortcuts.plan_launch_file()
-            extra = [launch] if launch else []
         source = None if args.no_artwork else artwork_source(kind, target)
         folder, report, error = (None, {}, None) if args.dry_run else rendered_artwork(source, title=name)
         planned = None
@@ -1296,7 +1282,7 @@ def steam_add(args):
                                                           "chosen": sorted(images)})
         if chosen is not None:
             transactions.ensure_selected(chosen)
-        shortcuts.write(extra + changes)
+        shortcuts.write(changes)
     except (shortcuts.SteamError, ValueError, UnicodeError) as exc:
         raise steam_refusal(exc) from None
     written = []
@@ -1329,7 +1315,7 @@ def shortcut_rows(args, everything=True):
 
 def matching_rows(rows, args):
     """The rows APP names: a package or app name, an External App's file, or
-    --google-play."""
+    --google-play (the old Google Play shortcut, for list and remove)."""
     from leptron import steam_shortcuts as shortcuts
     if getattr(args, "google_play", False):
         return [row for row in rows if row["kind"] == "google-play"], shortcuts.GOOGLE_PLAY_PACKAGE
@@ -1415,8 +1401,8 @@ def steam_artwork(args):
     replaced (decision G5)."""
     from leptron import artwork
     from leptron import steam_shortcuts as shortcuts
-    if not args.app and not args.google_play:
-        raise transactions.Refusal("invalid-options", "Name the app, or use --google-play.")
+    if not args.app:
+        raise transactions.Refusal("invalid-options", "Name the app.")
     images = artwork_choices(args)
     root, rows, _ = shortcut_rows(args)
     rows, package = matching_rows(rows, args)
@@ -1473,8 +1459,8 @@ def steam_update(args):
     Steam's compatibility tool mapping changes; AppID, name, artwork and
     data stay."""
     from leptron import steam_shortcuts as shortcuts
-    if not args.app and not args.google_play:
-        raise transactions.Refusal("invalid-options", "Name the app, or use --google-play.")
+    if not args.app:
+        raise transactions.Refusal("invalid-options", "Name the app.")
     root, rows, _ = shortcut_rows(args)
     rows, package = matching_rows(rows, args)
     if not rows:
@@ -1485,8 +1471,7 @@ def steam_update(args):
         _, package, config, _ = app_config(package)
         tool, desc = app_runtime(config, args.runtime, "launch-checked-revision", args, package)
     else:
-        tool, desc = pick_runtime(args, "launch", rows[0]["name"],
-                                  (lambda d: d.get("gapps") is True) if kind == "google-play" else (lambda d: True))
+        tool, desc = pick_runtime(args, "launch", rows[0]["name"], lambda d: True)
     in_steam(desc)
     stale = [row for row in rows if row["tool"] != desc["tool_id"]]
     result = {"package": package, "runtime": desc["tool_id"],

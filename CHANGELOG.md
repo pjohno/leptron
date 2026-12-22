@@ -14,6 +14,9 @@ Leptron uses semantic versioning. Builds before the first release are
   **Install runtime from file** for local bundles, asking before an unsigned one.
 - Accept an XAPK named `.zip`, as download sites often serve it; the contents decide.
 - Show profile backups in a compact table with full backup IDs and a deletion hint.
+- Remove `steam add/update/artwork --google-play`: the Play Store is a Library app now (install its
+  APK and add it to Steam like any app). `steam list` points out an old "Google Play (Lepton)"
+  shortcut, which Lepton 0.5 no longer starts, and `steam remove --google-play` still removes it.
 
 ## 0.1.0-dev.23 (unreleased)
 

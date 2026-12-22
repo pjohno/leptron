@@ -172,10 +172,10 @@ changes. Never automatically retry.
   - `steam add FILE` adds an APK, APKM or XAPK outside the Library. Its data
     stays in Steam's own folder for that shortcut, and the shortcut points at
     the file, so keep the file where it is.
-  - `steam add --google-play` adds "Google Play (Lepton)" for a Lepton
-    Runtime with Google apps. Games installed from it keep their data in that
-    shortcut.
-  - `steam update APP|FILE|--google-play [--runtime R]` points the
+  - The Play Store is added like any Library app: install its APK
+    (`com.android.vending`) and `steam add com.android.vending`. Use a
+    Runtime with Google apps.
+  - `steam update APP|FILE [--runtime R]` points the
     shortcuts at the app's Lepton Runtime (or R), for example when the one
     they used was removed. Only Steam's compatibility tool setting changes:
     the AppID, name, artwork and data stay. `runtime use R --app APP` offers
@@ -188,7 +188,7 @@ changes. Never automatically retry.
     JPEG or ICO as Steam takes them) uses your own image. Artwork comes from
     `.apk` and `.apkm` files; an app without an icon Leptron can read gets a
     plain one.
-  - `steam artwork APP|FILE|--google-play [--artwork KIND=FILE] [--refresh]`
+  - `steam artwork APP|FILE [--artwork KIND=FILE] [--refresh]`
     adds or renews the artwork of existing shortcuts, for example after an
     app update. Leptron only replaces or removes artwork files it made
     itself: anything else in Steam's artwork folder for the shortcut, such
@@ -196,6 +196,9 @@ changes. Never automatically retry.
     images stay until you give another.
   - `steam remove APP|FILE|--google-play` removes the shortcuts from every
     account, and the artwork Leptron made for them, and keeps the data.
+    `--google-play` is the old "Google Play (Lepton)" shortcut earlier
+    versions added, which Lepton 0.5 no longer starts; `steam list` points it
+    out.
   - `steam list [APP]` lists every shortcut that uses a Lepton Runtime and
     says which ones will not start because their Runtime is not installed.
   - `uninstall` does not change Steam; it says which shortcuts remain to

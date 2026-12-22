@@ -394,41 +394,17 @@ def write(changes):
         raise
 
 
-# The Google Play shortcut opens the Play Store in the shortcut's own Android
-# data. Its target is fixed under HOME (not XDG_DATA_HOME) so the AppID, and
-# with it the installed games and sign-in, never change. The file is the one
-# Lepton's own shortcut writer made, byte for byte.
+# The old Google Play shortcut, which earlier versions added: it opened the
+# Play Store from a launch file in the shortcut's own Android data. Lepton no
+# longer starts it (the Play Store is a Library app now), but Leptron still
+# lists and removes it.
 GOOGLE_PLAY_NAME = "Google Play (Lepton)"
 GOOGLE_PLAY_PACKAGE = "com.android.vending"
-GOOGLE_PLAY_LAUNCH = (
-    "# Lepton launch file (written by lepton-add-game --google-play).\n"
-    "# The Steam shortcut \"" + GOOGLE_PLAY_NAME + "\" points here: Lepton then opens\n"
-    "# this package in the shortcut's own Android data. Do not edit or move.\n"
-    "package=" + GOOGLE_PLAY_PACKAGE + "\n"
-)
 APK_SUFFIXES = (".apk", ".apkm", ".xapk")
 
 
 def google_play_target():
     return Path.home() / ".local/share/lepton-google-play/google-play.lepton-launch"
-
-
-def plan_launch_file():
-    """(path, original bytes, new bytes) for the Google Play launch file, or
-    None when it is already right. Refuses a folder holding APKs: Lepton
-    would treat Google Play as that game."""
-    path = google_play_target()
-    try:
-        current = path.read_bytes()
-    except OSError:
-        current = b""
-    wanted = GOOGLE_PLAY_LAUNCH.encode("utf-8")
-    if current == wanted:
-        return None
-    if path.parent.is_dir() and any(item.suffix.lower() in APK_SUFFIXES for item in path.parent.iterdir()):
-        raise SteamError("google-play-folder", "{} holds APK files; move them elsewhere and try again. Nothing was "
-                         "changed.".format(path.parent))
-    return path, current, wanted
 
 
 CLOSE_STEAM = ("Exit Steam completely (Steam menu > Exit; on a Steam Deck, switch to Desktop Mode and exit Steam "

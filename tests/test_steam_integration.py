@@ -3,6 +3,8 @@
 """Phase 2g.1: Steam shortcuts for Library apps, APK files and Google Play,
 repairing shortcuts whose Lepton Runtime is gone, and never touching a
 running Steam."""
+import contextlib
+import io
 import json
 import os
 from unittest import mock
@@ -110,23 +112,29 @@ class SteamIntegration(SteamHome):
         self.assertEqual(code, 0, err)
         self.assertEqual(shortcuts.listing(self.steam, {}, everything=True)[0], [])
 
-    def test_google_play_needs_a_runtime_with_google_apps(self):
+    def test_the_old_google_play_shortcut_is_listed_and_removed_but_not_added(self):
         from leptron import steam_shortcuts as shortcuts
-        code, out, err = self.main("steam", "add", "--google-play", "--runtime", "0.5.0-dev.41")
-        self.assertEqual(code, 3)
-        self.assertIn("no Google Play", err)
-        self.assertFalse(shortcuts.google_play_target().exists())
-        code, out, err = self.main("steam", "add", "--google-play")
-        self.assertEqual(code, 0, err)
-        self.assertIn("Added \"Google Play (Lepton)\"", out)
-        launch = self.home / ".local/share/lepton-google-play/google-play.lepton-launch"
-        self.assertEqual(launch.read_text(), shortcuts.GOOGLE_PLAY_LAUNCH)
+        for command in ("add", "update", "artwork"):
+            with self.assertRaises(SystemExit) as usage, contextlib.redirect_stderr(io.StringIO()):
+                self.main("steam", command, "--google-play")
+            self.assertEqual(usage.exception.code, 2, command)
+        # As earlier versions made it: a shortcut to the launch file.
+        launch = shortcuts.google_play_target()
+        launch.parent.mkdir(parents=True)
+        launch.write_text("package=com.android.vending\n")
+        changes, _ = shortcuts.plan_add(self.steam, self.user, launch, shortcuts.GOOGLE_PLAY_NAME,
+                                        self.runtimes[1]["tool_id"])
+        shortcuts.write(changes)
         rows, _ = shortcuts.listing(self.steam, {}, everything=True)
-        self.assertEqual([(row["kind"], row["package"], row["tool"]) for row in rows],
-                         [("google-play", "com.android.vending", self.runtimes[1]["tool_id"])])
+        self.assertEqual([(row["kind"], row["package"]) for row in rows], [("google-play", "com.android.vending")])
+        code, out, err = self.main("steam", "list")
+        self.assertEqual(code, 0, err)
+        self.assertIn("no longer starts", out)
+        self.assertIn("leptron steam remove --google-play", out)
         code, out, err = self.main("steam", "remove", "--google-play")
         self.assertEqual(code, 0, err)
-        self.assertTrue(launch.is_file())  # the launch file stays: its path is the AppID
+        self.assertEqual(shortcuts.listing(self.steam, {}, everything=True)[0], [])
+        self.assertTrue(launch.is_file())  # Leptron leaves the old launch file alone
 
     def test_runtime_use_points_out_the_shortcuts(self):
         self.add_old_shortcut()
