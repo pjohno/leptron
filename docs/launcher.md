@@ -48,7 +48,15 @@ The list shows the apps in the Library, their versions and their Runtimes.
   chosen, as in Steam. One marked **needs migration** asks to migrate the app's
   data when the app starts, and you can still say no. The Runtime is
   remembered for the app once Android has started. **Stop** asks the running
-  app to close cleanly.
+  app to close cleanly. Runtimes with Google apps are marked **Google apps**.
+  Once an app has data, Runtimes of the other kind are shown as **other
+  Google apps** and can't be chosen: delete the app's App Profile first to
+  switch.
+- **Sign in to Google**: shown when the selected Runtime has Google apps.
+  Android installs the app and opens the Play Store, where you sign in. The
+  sign-in is kept with this app's data; each app signs in separately. Press
+  **Stop** when you have finished, then **▶ Play**. If Google says the device
+  is not certified, Leptron shows the device ID to register.
 - **Share Music, Pictures and Videos (read-only)**: the app sees these
   folders, but can't change them. This applies the next time the app starts,
   from the Launcher or from Steam.

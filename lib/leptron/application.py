@@ -102,6 +102,9 @@ def app_runtime(config, wanted, capability, args=None, package=None):
                 missing, wanted = wanted, None
     if not wanted and args is not None and package:
         entries = usable(capability)
+        made_with = profile_google_apps(transactions.selection()[0], package)
+        entries = [entry for entry in entries
+                   if not google_apps_conflict(config, package, made_with, entry.get("describe"))]
         chosen = None
         if len(entries) == 1:
             chosen = entries[0]
@@ -138,6 +141,45 @@ def app_runtime(config, wanted, capability, args=None, package=None):
     return session_runtime(capability, wanted)
 
 
+def profile_google_apps(root, package, tool=None, desc=None):
+    """Whether the app's App Profile was made with a Runtime with Google apps:
+    True, False, or None when there is no pinned profile or no Runtime can
+    say. A Runtime's own launch check still guards an unknown case."""
+    profile = Path(root) / fmt.PROFILES / package
+    if not fmt.exists(profile):
+        return None
+    try:
+        if tool is None or "profile-status" not in (desc or {}).get("capabilities", []):
+            tool, _ = session_runtime("profile-status")
+    except (transactions.Refusal, RuntimeFailure):
+        return None
+    checked = runtime.call(tool, ["profile", "status", "--profile", profile, "--library", root], 90)
+    if checked.get("status") != "ok":
+        return None
+    metadata = (checked.get("result") or {}).get("metadata") or {}
+    value = (metadata.get("runtime") or {}).get("gapps") if isinstance(metadata, dict) else None
+    return value if isinstance(value, bool) else None
+
+
+def google_apps_conflict(config, package, made_with, desc):
+    """The refusal message when DESC's Google apps differ from the App
+    Profile's, else None. An app keeps the kind of Runtime its data was made
+    with; deleting its App Profile frees the choice again."""
+    has = (desc or {}).get("gapps")
+    if not isinstance(made_with, bool) or not isinstance(has, bool) or made_with == has:
+        return None
+    name = config.get("name") or package
+    kind = "with" if made_with else "without"
+    return (f"{name}'s data was made with a Lepton Runtime {kind} Google apps (GApps). Choose a Runtime {kind} "
+            f"Google apps, or delete its App Profile first to switch: leptron profile remove {package} canonical.")
+
+
+def require_same_google_apps(config, package, made_with, desc):
+    message = google_apps_conflict(config, package, made_with, desc)
+    if message:
+        raise transactions.Refusal("profile-google-apps", message)
+
+
 def remember_runtime(package, entry):
     chosen = transactions.selection()
     assignment = {"path": entry["root"], "tool_id": (entry.get("describe") or {}).get("tool_id") or entry["tool_id"]}
@@ -156,6 +198,7 @@ def set_runtime(args):
         if not args.runtime:
             raise transactions.Refusal("runtime-choice-required", "Give a Runtime or use --default to clear the preference.")
         tool, desc = session_runtime("library-profile", args.runtime)
+        require_same_google_apps(config, package, profile_google_apps(chosen[0], package, tool, desc), desc)
         assignment = {"path": tool, "tool_id": desc["tool_id"]}
     elif args.runtime:
         raise transactions.Refusal("runtime-choice-required", "Use either a Runtime or --default.")
@@ -197,6 +240,9 @@ def launch(args, apply=False):
     if apply and (args.dry_run or args.yes or args.expect or args.accept_unverified or args.obb
                   or args.replace_same_version):
         raise transactions.Refusal("invalid-options", "Preview and verify the APK during staging, before using --now.")
+    sign_in = getattr(args, "google_sign_in", False)
+    if apply and sign_in:
+        raise transactions.Refusal("invalid-options", "Sign in to Google with 'leptron run APP --google-sign-in'.")
     app = args.file if apply else args.app
     chosen, package, config, file = app_config(app)
     expected = getattr(args, "expect", None)
@@ -207,6 +253,15 @@ def launch(args, apply=False):
         _, config, file = app_config(app)[1:]
     if not apply and getattr(args, "json", False) and "launch-json" not in desc["capabilities"]:
         raise transactions.Refusal("runtime-capability", "Use plain output or choose a Runtime with structured launches.")
+    if sign_in:
+        if desc.get("gapps") is not True:
+            raise transactions.Refusal("runtime-without-google-play", "Google sign-in needs a Lepton Runtime with "
+                                       "Google apps (GApps). Choose one with --runtime.")
+        if "launch-google-sign-in" not in desc["capabilities"]:
+            raise transactions.Refusal("runtime-capability", "This Lepton Runtime is too old for Google sign-in "
+                                       "from Leptron. Install a newer Runtime with Google apps.")
+    if not apply:
+        require_same_google_apps(config, package, profile_google_apps(chosen[0], package, tool, desc), desc)
     with transactions.locked(chosen, package) as root:
         _, current, checked = fmt.load_app(root, package, verify=True)
         if current != config or file != checked:
@@ -228,6 +283,11 @@ def launch(args, apply=False):
         command.append("--json")
     if apply:
         command.append("--apply-only")
+    if sign_in:
+        command.append("--google-sign-in")
+        # The app's data now belongs to this Runtime, as after a first
+        # launch (a sign-in never reaches the app's own start).
+        remember_runtime(package, {"root": str(tool), "describe": desc, "tool_id": desc["tool_id"]})
     if args.json and "--json" not in command:
         raise transactions.Refusal("runtime-capability", "Use plain output or choose a Runtime with structured launches.")
     return subprocess.call(command + ["--", str(file)])
@@ -469,11 +529,13 @@ def profiles(args):
         else:
             chosen, package, _, _ = app_config(raw)
             profile = chosen[0] / fmt.PROFILES / package
-        capability = {"info": "profile-status", "inspect": "profile-inspect",
+        capability = {"info": "profile-status", "google-id": "google-device-id", "inspect": "profile-inspect",
                       "reconstruct": "profile-reconstruct", "copy": "profile-copy-checked", "backup": "profile-backup",
                       "migrate": "migrate", "repair": "recover-base", "reset": "reset"}[action]
         tool, _ = session_runtime(capability, wanted)
-        if action in {"info", "inspect", "reconstruct"}:
+        if action == "google-id":
+            command = ["google-device-id", "--profile", profile]
+        elif action in {"info", "inspect", "reconstruct"}:
             command = ["profile", "status" if action == "info" else action, "--profile", profile, *common]
             if action != "info":
                 if package:

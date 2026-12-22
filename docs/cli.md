@@ -484,6 +484,22 @@ The checked launch path requires the `launch-checked-revision` capability.
 `leptron session list` lists Runtime sessions. `leptron stop APP` selects
 only a manageable session for the app's canonical App Profile.
 
+An app keeps the kind of Runtime its App Profile was made with: with Google
+apps (GApps) or without. The first launch may use any Runtime. After that,
+`run`, `runtime use R --app APP` and `runtime list --for APP` refuse a
+Runtime of the other kind (reason `profile-google-apps`) until the App
+Profile is deleted with `leptron profile remove APP canonical`. Google
+sign-ins and Google data cannot move between the two kinds.
+
+`leptron run APP --google-sign-in` installs the app, then opens the Play
+Store instead of the app, so you can sign in to Google in the app's own App
+Profile. Each app has its own sign-in. It needs a Runtime with Google apps
+whose interface offers `launch-google-sign-in`, and saves that Runtime for
+the app. The session stays open while Google services update; stop it with
+`leptron stop APP` when you have finished. If Google says the device is not
+certified, `leptron profile google-id APP` prints the device ID to register
+at https://www.google.com/android/uncertified.
+
 Use `leptron config share APP NAME PATH` to make an explicit read-only
 share. Add `--writable` to permit writes. Listing `config share --defaults`
 does not enable any folder.

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Leptron contributors
-"""Runtime choice and a detached, checked native launch."""
+"""Runtime choice and a detached, checked native launch, including a Google
+sign-in launch on a Runtime with Google apps."""
 import os
 import re
 import tempfile
@@ -27,6 +28,13 @@ class Play(QWidget):
         self.watch.start()
         self.lookup = Query(cli, "app-runtime", self, cache=page.host.cache)
         self.lookup.completed.connect(self.populate)
+        # During a sign-in: the profile's Google device ID, for Google's
+        # uncertified-device registration, once Android has made one.
+        self.signing = None
+        self.device = Query(cli, "app-google-id", self, cache=page.host.cache)
+        self.device.completed.connect(self.device_id)
+        self.device_timer = QTimer(self, interval=5000)
+        self.device_timer.timeout.connect(self.ask_device_id)
         self.request = None
         self.choice = None
         self.pid = None
@@ -42,11 +50,19 @@ class Play(QWidget):
         font.setBold(True)
         self.button.setFont(font)
         self.button.clicked.connect(self.activate)
+        self.sign_in = QPushButton("Sign in to Google")
+        self.sign_in.setAccessibleName("Sign in to Google")
+        self.sign_in.setToolTip("Install the app, then open the Play Store to sign in to Google. The sign-in is "
+                                "kept with this app's data. Press Stop when you have finished.")
+        self.sign_in.setMinimumHeight(36)
+        self.sign_in.setVisible(False)
+        self.sign_in.clicked.connect(lambda: self.launch(sign_in=True))
         self.runtimes.currentIndexChanged.connect(self.controls)
         self.runtimes.activated.connect(self.choose)
         bar = QHBoxLayout(self)
         bar.setContentsMargins(0, 0, 0, 0)
         bar.addWidget(self.button, 1)
+        bar.addWidget(self.sign_in, 1)
         bar.addWidget(self.runtimes, 2)
 
     def scan(self):
@@ -98,6 +114,12 @@ class Play(QWidget):
         self.button.setText("▶  Play" if text == "Play" else text)
         self.button.setAccessibleName(text)
         self.button.setEnabled(bool(enabled))
+        data = self.runtimes.currentData()
+        google = bool(data and len(data) > 2 and data[2])
+        self.sign_in.setVisible(google)
+        self.sign_in.setEnabled(bool(google and self.page.ready and not session and not self.pid))
+        if self.signing and (self.signing[0] != self.page.selected or not (session or self.pid)):
+            self.stop_signing()
         self.runtimes.setEnabled(bool(self.page.ready and not session and self.runtimes.count()))
 
     def activate(self):
@@ -147,6 +169,17 @@ class Play(QWidget):
             selected = -1
             for entry in data["runtimes"]:
                 token = entry.get("launch_token")
+                checked = entry.get("app_profile") or {}
+                if not token and checked.get("reason") == "profile-google-apps":
+                    # Shown but not selectable: the app's data was made with
+                    # the other kind of Runtime (with or without Google apps).
+                    self.runtimes.addItem(f'{entry["version"]} · {location(entry["place"])} · other Google apps', None)
+                    item = self.runtimes.model().item(self.runtimes.count() - 1)
+                    if item is not None:
+                        item.setEnabled(False)
+                    self.runtimes.setItemData(self.runtimes.count() - 1, str(checked.get("message") or ""),
+                                              Qt.ItemDataRole.ToolTipRole)
+                    continue
                 if not token:
                     continue
                 if not re.fullmatch("[0-9a-f]{64}", token) or not os.path.isabs(entry["root"]):
@@ -155,12 +188,14 @@ class Play(QWidget):
                     index = self.runtimes.count()
                 if self.choice == (self.page.target, row["package"], entry["root"]):
                     selected = self.runtimes.count()
-                checked = entry.get("app_profile") or {}
+                desc = entry.get("describe") or {}
+                google = desc.get("gapps") is True and "launch-google-sign-in" in desc.get("capabilities", [])
                 note = ("" if checked.get("status") in (None, "ok", "new") else
                         " · needs migration" if checked.get("reason") == "migration-required" else
                         " · needs attention")
-                self.runtimes.addItem(f'{entry["version"]} · {location(entry["place"])}{note}',
-                                      (entry["root"], token))
+                google_label = " · Google apps" if desc.get("gapps") is True else ""
+                self.runtimes.addItem(f'{entry["version"]} · {location(entry["place"])}{google_label}{note}',
+                                      (entry["root"], token, google))
                 if note:
                     # The Runtime explains this, and offers any migration, when the app starts.
                     self.runtimes.setItemData(self.runtimes.count() - 1, str(checked.get("message") or ""),
@@ -175,14 +210,20 @@ class Play(QWidget):
         self.runtimes.setToolTip(reason or "The Runtime remembers this choice after successful Android startup.")
         self.controls()
 
-    def launch(self):
-        if not self.button.isEnabled():
+    def launch(self, sign_in=False):
+        if not (self.sign_in if sign_in else self.button).isEnabled():
             return
-        path, token = self.runtimes.currentData()
+        data = self.runtimes.currentData()
+        path, token = data[:2]
+        google = len(data) > 2 and data[2]
+        if sign_in and not google:
+            return
         # A QProcess owner would terminate the launcher on window destruction.
         # Keep only a private anonymous report and reap without waiting in Qt.
         cli = self.lookup.cli
         args = [cli, "run", self.page.selected, "--runtime", path, "--expect", token, "--json"]
+        if sign_in:
+            args.append("--google-sign-in")
         try:
             report = tempfile.TemporaryFile()
             actions = [(os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
@@ -195,9 +236,42 @@ class Play(QWidget):
         self.choice = None
         self.launching = self.page.selected
         self.report = report
-        self.page.message.setText("Launch in progress. You can close Leptron without stopping the application.")
+        if sign_in:
+            self.signing = (self.page.selected, path)
+            self.page.message.setText(self.signing_text())
+            self.device_timer.start()
+        else:
+            self.page.message.setText("Launch in progress. You can close Leptron without stopping the application.")
         self.page.host.management.controls()
         self.timer.start()
+
+    def signing_text(self, device=None):
+        text = ("Sign in to Google in the Play Store in the Android window. The sign-in is kept with this app's "
+                "data. When you have finished, press Stop.")
+        if device:
+            text += (f" If Google says this device is not certified, register device ID {device} at "
+                     "google.com/android/uncertified, then sign in again.")
+        return text
+
+    def ask_device_id(self):
+        if not self.signing or self.device.busy or self.page.host.closing:
+            return
+        package, path = self.signing
+        self.device.start(app_args=["profile", "google-id", package, "--runtime", path])
+
+    def device_id(self, data, error):
+        if self.page.host.closing:
+            self.page.host.settled()
+            return
+        found = data.get("device_id") if not error and data.get("status") == "ok" else None
+        if self.signing and isinstance(found, str) and found.isdigit():
+            self.device_timer.stop()
+            if self.page.selected == self.signing[0] and not self.page.phase:
+                self.page.message.setText(self.signing_text(found))
+
+    def stop_signing(self):
+        self.signing = None
+        self.device_timer.stop()
 
     def poll(self):
         try:

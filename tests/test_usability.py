@@ -382,7 +382,7 @@ class RuntimeFlows(HomeTestCase):
         self.assertEqual(self.applied(), [["profile-other", "remove"]])
 
 
-class RuntimeChoice(HomeTestCase):
+class RuntimeCase(HomeTestCase):
     def setUp(self):
         super().setUp()
         self.root = self.work / "Library"
@@ -399,6 +399,8 @@ class RuntimeChoice(HomeTestCase):
         return {"root": root, "tool_id": "lepton_x86_64_" + version, "version": "v" + version, "place": "standalone",
                 "describe": {"tool_id": "lepton_x86_64_" + version}}
 
+
+class RuntimeChoice(RuntimeCase):
     def test_missing_preference_uses_available_runtime_for_run_only(self):
         from leptron import application, transactions
         only = self.entry("0.5.0-dev.41")
@@ -475,3 +477,149 @@ class RuntimeChoice(HomeTestCase):
         self.assertEqual(caught.exception.reason, "runtime-choice-required")
         self.assertIn("0.5.0-dev.41, 0.5.0-dev.42", str(caught.exception))
         self.assertNotIn("preferred_runtime", json.loads((self.directory / "config.json").read_text()))
+
+
+class GoogleApps(RuntimeCase):
+    """An app keeps the kind of Runtime (with or without Google apps) its
+    App Profile was made with; sign-in is a launch of the app's own profile."""
+
+    def runtime_rows(self):
+        needed = ["launch-checked-revision", "launch-json", "launch-remembers-runtime", "launch-google-sign-in"]
+        rows = []
+        for version, gapps in (("0.5.0-dev.60", True), ("0.5.0-dev.61", False)):
+            row = self.entry(version)
+            row["describe"].update(capabilities=needed, gapps=gapps)
+            row.update(state="ready", duplicate=False, reason=None)
+            rows.append(row)
+        return rows
+
+    def listed(self, made_with):
+        import contextlib
+        import io
+        from leptron import cli, runtime
+        rows = self.runtime_rows()
+        found = {"steam": {}, "runtimes": rows, "notes": []}
+        out = io.StringIO()
+        with mock.patch("leptron.discovery.discover", return_value=found), \
+                mock.patch("leptron.runtime.call",
+                           side_effect=lambda tool, *rest: runtime.outcome(tool, "ok", source="runtime", result={})), \
+                mock.patch("leptron.application.profile_google_apps", return_value=made_with), \
+                contextlib.redirect_stdout(out):
+            cli.cmd_runtime_list(argparse.Namespace(app=self.directory.name, json=True, all=False))
+        data = json.loads(out.getvalue())
+        return data, {row["describe"]["gapps"]: row for row in data["runtimes"]}
+
+    def test_a_new_app_may_use_any_runtime(self):
+        data, rows = self.listed(None)
+        self.assertIsNone(data["application"]["google_apps"])
+        self.assertTrue(all(len(row["launch_token"]) == 64 for row in rows.values()))
+
+    def test_the_other_kind_of_runtime_is_listed_but_not_offered(self):
+        for made_with in (True, False):
+            with self.subTest(made_with=made_with):
+                data, rows = self.listed(made_with)
+                self.assertIs(data["application"]["google_apps"], made_with)
+                self.assertEqual(len(rows[made_with]["launch_token"]), 64)
+                other = rows[not made_with]
+                self.assertNotIn("launch_token", other)
+                self.assertEqual(other["app_profile"]["reason"], "profile-google-apps")
+                self.assertIn("delete its App Profile first", other["app_profile"]["message"])
+                self.assertIn("leptron profile remove", other["app_profile"]["message"])
+
+    def test_a_first_choice_offers_only_the_same_kind(self):
+        from leptron import application
+        rows = self.runtime_rows()
+        with mock.patch("leptron.application.usable", return_value=rows), \
+                mock.patch("leptron.application.profile_google_apps", return_value=False), \
+                mock.patch("leptron.application.session_runtime", lambda capability, wanted=None: (wanted, {})), \
+                mock.patch("leptron.ui.say"):
+            tool, _ = application.app_runtime({}, None, "launch-checked-revision", argparse.Namespace(json=True),
+                                              "com.example.game")
+        self.assertEqual(tool, rows[1]["root"])
+
+    def test_conflict_needs_both_sides_known(self):
+        from leptron import application, transactions
+        config = {"name": "Game"}
+        for made_with, gapps in ((None, True), (True, None), (True, True), (False, False)):
+            self.assertIsNone(application.google_apps_conflict(config, "com.example.game", made_with,
+                                                               {"gapps": gapps}))
+        with self.assertRaises(transactions.Refusal) as caught:
+            application.require_same_google_apps(config, "com.example.game", True, {"gapps": False})
+        self.assertEqual(caught.exception.reason, "profile-google-apps")
+        self.assertIn("Game's data was made with a Lepton Runtime with Google apps", str(caught.exception))
+
+    def test_runtime_use_refuses_the_other_kind(self):
+        from leptron import application, transactions
+        tool = str(self.work / "lepton_x86_64_vanilla")
+        args = argparse.Namespace(new_apps=False, app=self.directory.name, default=False, runtime=tool)
+        with mock.patch("leptron.application.session_runtime",
+                        return_value=(tool, {"tool_id": "vanilla", "gapps": False, "capabilities": []})), \
+                mock.patch("leptron.application.profile_google_apps", return_value=True):
+            with self.assertRaises(transactions.Refusal) as caught:
+                application.set_runtime(args)
+        self.assertEqual(caught.exception.reason, "profile-google-apps")
+        self.assertNotIn("preferred_runtime", json.loads((self.directory / "config.json").read_text()))
+
+    def sign_in(self, desc, made_with=None):
+        import contextlib
+        from leptron import application
+        package = "com.example.game"
+        config = {"package": package, "revision": "r1", "preferred_runtime": {"tool_id": "t"}}
+        chosen = (self.root, "library-id")
+
+        @contextlib.contextmanager
+        def locked(*_args, **_kwargs):
+            yield self.root
+
+        args = argparse.Namespace(command="run", app=package, runtime="/rt", expect=None, json=False,
+                                  google_sign_in=True)
+        with mock.patch("leptron.application.app_config", return_value=(chosen, package, config, Path("app.apk"))), \
+                mock.patch("leptron.application.app_runtime", return_value=("/rt", desc)), \
+                mock.patch("leptron.transactions.locked", locked), \
+                mock.patch("leptron.library_format.load_app", return_value=(None, config, Path("app.apk"))), \
+                mock.patch("leptron.library_format.load_candidate", return_value=None), \
+                mock.patch("leptron.runtime.entry_point", return_value=("/rt/lepton-runtime", None)), \
+                mock.patch("leptron.application.profile_google_apps", return_value=made_with), \
+                mock.patch("leptron.application.remember_runtime") as save, \
+                mock.patch("subprocess.call", return_value=0) as call:
+            code = application.launch(args)
+        return code, call, save
+
+    def test_sign_in_launches_the_apps_profile_and_keeps_its_runtime(self):
+        desc = {"tool_id": "gapps", "gapps": True, "capabilities": ["launch-google-sign-in"]}
+        code, call, save = self.sign_in(desc)
+        self.assertEqual(code, 0)
+        command = call.call_args[0][0]
+        self.assertEqual(command[:4], ["/rt/lepton-runtime", "launch", "--package", "com.example.game"])
+        self.assertIn("--google-sign-in", command)
+        self.assertEqual(command[-2:], ["--", "app.apk"])
+        save.assert_called_once()
+        self.assertEqual(save.call_args[0][1]["root"], "/rt")
+
+    def test_sign_in_refusals_start_nothing(self):
+        from leptron import transactions
+        cases = ((("runtime-without-google-play", {"tool_id": "v", "gapps": False,
+                                                    "capabilities": ["launch-google-sign-in"]}, None)),
+                 (("runtime-capability", {"tool_id": "old", "gapps": True, "capabilities": []}, None)),
+                 (("profile-google-apps", {"tool_id": "g", "gapps": True,
+                                           "capabilities": ["launch-google-sign-in"]}, False)))
+        for reason, desc, made_with in cases:
+            with self.subTest(reason=reason):
+                with self.assertRaises(transactions.Refusal) as caught:
+                    self.sign_in(desc, made_with)
+                self.assertEqual(caught.exception.reason, reason)
+
+    def test_google_device_id_asks_the_runtime(self):
+        from leptron import application, runtime
+        package = "com.example.game"
+        args = argparse.Namespace(profile_command="google-id", app=package, runtime=None, json=True)
+        chosen = (self.root, "library-id")
+        with mock.patch("leptron.application.app_config", return_value=(chosen, package, {}, None)), \
+                mock.patch("leptron.transactions.selection", return_value=(self.root, "library-id", None)), \
+                mock.patch("leptron.application.session_runtime", return_value=("/rt", {})) as select, \
+                mock.patch("leptron.runtime.call", return_value=runtime.outcome(
+                    "/rt", "ok", source="runtime", result={"device_id": "3870000000000000000"})) as call:
+            result = application.profiles(args)
+        select.assert_called_once_with("google-device-id", None)
+        self.assertEqual(call.call_args[0][1], ["google-device-id", "--profile", self.root / "compatdata" / package])
+        self.assertEqual(result["device_id"], "3870000000000000000")

@@ -443,18 +443,26 @@ def cmd_runtime_list(args):
         for thread in threads:
             thread.join()
         needed = {"launch-checked-revision", "launch-json", "launch-remembers-runtime"}
+        made_with = application.profile_google_apps(chosen[0], package)
         for row, checked in zip(ready, outcomes):
             checked = checked or runtime.outcome(row["root"], "error", "check-failed",
                                                  "The Runtime's check did not finish.")
             row["app_profile"] = {"status": checked["status"], "reason": checked["reason"],
                                   "message": checked["message"]}
             desc = row.get("describe") or {}
-            # Any Runtime may be chosen, as in Steam: one that needs a migration
-            # or refuses explains it itself when the app starts.
+            conflict = application.google_apps_conflict(config, package, made_with, desc)
+            if conflict:
+                # An app keeps the kind of Runtime (with or without Google
+                # apps) its data was made with, until its App Profile is deleted.
+                row["app_profile"] = {"status": "refused", "reason": "profile-google-apps", "message": conflict}
+                continue
+            # Any other Runtime may be chosen, as in Steam: one that needs a
+            # migration or refuses explains it itself when the app starts.
             if (not row["duplicate"] and row["reason"] != "previous-copy"
                     and needed.issubset(desc.get("capabilities", []))):
                 row["launch_token"] = application.launch_token(chosen, config, candidate, row["root"], desc)
         found["application"] = {"package": package, "preferred_runtime": application.preference(config),
+                                "google_apps": made_with,
                                 "revision": config["revision"], "candidate": revision,
                                 "library": {"path": str(chosen[0]), "id": chosen[1]}}
     result = dict(found, status="ok", runtime_operations=["install-signed", "remove-registered"])
@@ -1215,6 +1223,11 @@ def application_text(args, result):
         return "Deleted {}.".format(profile["path"] if isinstance(profile, dict) else args.app)
     if command == "profile" and args.profile_command == "list":
         return profile_list_text(result)
+    if command == "profile" and args.profile_command == "google-id":
+        if not result.get("device_id"):
+            return "No Google device ID yet: start the sign-in and wait for Android to open the Play Store."
+        return ("Google device ID: {}\nIf Google says this device is not certified, register this ID at "
+                "https://www.google.com/android/uncertified".format(result["device_id"]))
     if command == "profile" and args.profile_command == "backups":
         return backup_list_text(result)
     if command == "config":
@@ -1588,6 +1601,8 @@ def build_parser():
     run.add_argument("app", metavar="APP")
     run.add_argument("--runtime", metavar="R")
     run.add_argument("--expect", metavar="TOKEN", help="require the selection from runtime list --for")
+    run.add_argument("--google-sign-in", action="store_true",
+                     help="install the app, then open the Play Store to sign in to Google (Runtimes with Google apps)")
     stop = commands.add_parser("stop", help="stop a Lepton session gracefully")
     stop_by = stop.add_mutually_exclusive_group(required=True)
     stop_by.add_argument("app", nargs="?", metavar="APP")
@@ -1630,7 +1645,7 @@ def build_parser():
 
     profile = commands.add_parser("profile", help="inspect and maintain Android App Profiles")
     actions = profile.add_subparsers(dest="profile_command", required=True)
-    for action in ("list", "info", "inspect", "reconstruct", "copy", "backups", "restore", "delete-backup",
+    for action in ("list", "info", "google-id", "inspect", "reconstruct", "copy", "backups", "restore", "delete-backup",
                    "migrate", "repair", "backup", "reset", "remove", "adopt"):
         sub = actions.add_parser(action) if action != "reset" else commands.add_parser("reset", help="reset App Profile User Data")
         if action == "reset":

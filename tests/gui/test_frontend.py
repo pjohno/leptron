@@ -389,6 +389,69 @@ else:
                 self.assertIn("changed", page.message.text())
             self.assertEqual(start.call_count, 2)
 
+    def test_google_sign_in_follows_the_selected_runtime(self):
+        from unittest.mock import patch
+        page = self.catalogue()
+        play = page.play
+        wait_until(lambda: not play.lookup.busy)
+        play.watch.stop()
+        app = dict(library=dict(path="/library", id="lib"), revision="one", candidate=None,
+                   package=page.selected, preferred_runtime=None, google_apps=None)
+        caps = ["launch-google-sign-in"]
+        rows = [dict(tool_id="g", root="/g", version="1", place="standalone", launch_token="1"*64,
+                     describe=dict(gapps=True, capabilities=caps)),
+                dict(tool_id="v", root="/v", version="2", place="steam", launch_token="2"*64,
+                     describe=dict(gapps=False, capabilities=caps)),
+                dict(tool_id="old", root="/old", version="0", place="steam", launch_token="3"*64,
+                     describe=dict(gapps=True, capabilities=[]))]
+        play.populate(dict(application=app, runtimes=rows), "")
+        self.assertEqual(play.runtimes.count(), 3)
+        self.assertIn("Google apps", play.runtimes.itemText(0))
+        play.runtimes.setCurrentIndex(0)
+        self.assertFalse(play.sign_in.isHidden())
+        self.assertTrue(play.sign_in.isEnabled())
+        # Without Google apps, or too old for a sign-in launch: no button.
+        for index in (1, 2):
+            play.runtimes.setCurrentIndex(index)
+            self.assertTrue(play.sign_in.isHidden())
+        play.runtimes.setCurrentIndex(0)
+        with patch("os.posix_spawn", return_value=4242) as spawn, patch.object(play.timer, "start"), \
+                patch.object(play.device, "start") as device:
+            play.sign_in.click()
+            args = spawn.call_args[0][1]
+            self.assertEqual(args[1:3], ["run", page.selected])
+            self.assertIn("--google-sign-in", args)
+            self.assertEqual(args[args.index("--runtime") + 1], "/g")
+            self.assertIn("press Stop", page.message.text())
+            self.assertFalse(play.sign_in.isEnabled())
+            play.ask_device_id()
+            device.assert_called_once_with(app_args=["profile", "google-id", page.selected, "--runtime", "/g"])
+            play.device_id(dict(status="ok", device_id="3870000000000000000"), "")
+            self.assertIn("3870000000000000000", page.message.text())
+            self.assertIn("google.com/android/uncertified", page.message.text())
+        play.pid = None
+        play.report.close()
+        play.controls()
+        self.assertIsNone(play.signing)
+
+    def test_the_other_kind_of_runtime_is_shown_but_not_selectable(self):
+        page = self.catalogue()
+        play = page.play
+        wait_until(lambda: not play.lookup.busy)
+        app = dict(library=dict(path="/library", id="lib"), revision="one", candidate=None,
+                   package=page.selected, preferred_runtime=None, google_apps=True)
+        rows = [dict(tool_id="g", root="/g", version="1", place="standalone", launch_token="1"*64,
+                     describe=dict(gapps=True, capabilities=[])),
+                dict(tool_id="v", root="/v", version="2", place="steam", describe=dict(gapps=False),
+                     app_profile=dict(status="refused", reason="profile-google-apps",
+                                      message="Delete its App Profile first"))]
+        play.populate(dict(application=app, runtimes=rows), "")
+        self.assertEqual(play.runtimes.count(), 2)
+        self.assertIn("other Google apps", play.runtimes.itemText(1))
+        self.assertFalse(play.runtimes.model().item(1).isEnabled())
+        self.assertIsNone(play.runtimes.itemData(1))
+        self.assertEqual(play.runtimes.itemData(1, Qt.ItemDataRole.ToolTipRole), "Delete its App Profile first")
+
     def test_play_filters_compatibility_and_keeps_selection_local(self):
         page = self.catalogue()
         play = page.play
