@@ -456,6 +456,29 @@ class Installs(HomeTestCase):
         self.assertEqual(self.run_json("runtime", "remove", root, "--yes", check=3)["reason"],
                          "confirmation-required")
 
+    def test_a_newer_runtime_removes_an_older_one(self):
+        # Decision 228: a Runtime without checked removal of itself is
+        # removed by a newer installed Runtime, with the newer one's checks.
+        newer = self.identity("v0.5.1")
+        newer["describe"]["capabilities"].extend(["runtime-dependencies", "runtime-remove-other"])
+        self.published(self.identity("v0.5.0"), newer)
+        old = Path(self.run_json("runtime", "install", "0.5.0", "--accept-unsigned")["runtime"]["root"])
+        new = Path(self.run_json("runtime", "install", "0.5.1", "--accept-unsigned")["runtime"]["root"])
+        behaviour = new / "behaviour.json"
+        data = json.loads(behaviour.read_text())
+        data["runtime-dependencies"] = {"json": {"status": "ok", "state": "planned", "digest": "c" * 64, "plan": {
+            "runtime": str(old), "blockers": [], "tool_id": "lepton_x86_64_v0_5_0", "version": "v0.5.0",
+            "registration": None}}}
+        behaviour.write_text(json.dumps(data))
+        result = self.run_json("runtime", "remove", old, "--dry-run")
+        self.assertEqual((result["state"], result["plan"]["runtime"]), ("planned", str(old)))
+        call = [json.loads(line) for line in (new / "calls.jsonl").read_text().splitlines()][-1]
+        self.assertEqual(call[1:3], ["runtime-dependencies", "--remove"])
+        self.assertEqual(call[call.index("--target") + 1], str(old))
+        self.assertFalse(any("runtime-dependencies" in json.loads(line)
+                             for line in (old / "calls.jsonl").read_text().splitlines()))
+        self.assertTrue(old.exists())
+
     def test_removal_respects_default_and_requires_verified_result(self):
         identity = self.identity()
         identity["describe"]["capabilities"].extend(["runtime-dependencies", "runtime-remove-registered"])

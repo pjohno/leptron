@@ -608,6 +608,20 @@ def dependencies(tool, desc, extra=()):
     return require_ok(runtime.call(tool, command, 1800))
 
 
+def remover_for(tool, found):
+    """(root, description) of an installed Runtime that can remove the older
+    Runtime TOOL for it (runtime-remove-other, interface 1.8)."""
+    for entry in found["runtimes"]:
+        desc = entry.get("describe") or {}
+        if (entry["root"] != tool and entry["state"] == "ready" and not entry["duplicate"]
+                and "runtime-remove-other" in desc.get("capabilities", [])
+                and not discovery.trust_problem(Path(entry["root"]))):
+            return entry["root"], desc
+    raise transactions.Refusal("runtime-capability", "This Runtime is too old to remove itself safely. Install a "
+                               "newer Lepton Runtime (interface 1.8 or later), which can remove it; until then it "
+                               "stays installed.")
+
+
 def remove_runtime(args):
     # Removing several at once needs a joint dependency calculation. A
     # per-installation preview can safely authorise one removal at a time.
@@ -631,9 +645,12 @@ def remove_runtime(args):
         if discovery.trust_problem(Path(tool)):
             raise transactions.Refusal("untrusted", "The Runtime folder is no longer trusted.")
         desc = require_ok(runtime.describe(tool))
+        # A Runtime from before checked removal (interface 1.8) is removed by
+        # a newer installed Runtime, with the same checks (decision 228).
+        helper, helper_desc, target = tool, desc, []
         if not {"runtime-dependencies", "runtime-remove-registered"} <= set(desc["capabilities"]):
-            raise transactions.Refusal("runtime-capability",
-                                       "This Runtime cannot safely remove its Steam registration. Keep it installed.")
+            helper, helper_desc = remover_for(tool, found)
+            target = ["--target", tool]
         if any(not desc.get(k) or desc[k] != row["describe"].get(k)
                for k in ("root", "tool_id", "version", "image_id", "base_id")) or desc["root"] != tool:
             raise transactions.Refusal("changed", "The selected Runtime changed. Refresh the list.")
@@ -650,7 +667,7 @@ def remove_runtime(args):
             require_ok(runtime.verify(tool))
             command.extend(["--yes", "--expect", args.expect])
         try:
-            result = dependencies(tool, desc, command)
+            result = dependencies(helper, helper_desc, command + target)
         except RuntimeFailure as exc:
             if not apply or exc.outcome["status"] != "error":
                 raise

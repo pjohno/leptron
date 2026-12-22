@@ -538,7 +538,10 @@ Base or an idle profile. No operation stops a running app on your behalf.
   profile. `runtime info R` includes available dependency evidence.
   `runtime remove R` previews removing one eligible standalone or Steam installation.
   Incomplete evidence, bundled defaults, Steam registrations and
-  dependencies can block removal.
+  dependencies can block removal. Removal needs Steam closed and no running
+  app; a running app is named in the refusal. A Runtime too old to remove
+  itself (no `runtime-remove-registered`) is removed by a newer installed
+  Runtime with `runtime-remove-other` (interface 1.8), with the same checks.
 
 Leptron remembers the IDs and paths of previously selected Libraries in
 its own settings for dependency checks. Disconnecting one keeps that

@@ -15,6 +15,14 @@ from .client import Query
 from .management import label
 
 
+def removable(row, capability="runtime-remove-registered"):
+    """Whether ROW's Runtime offers CAPABILITY (checked removal of itself, or
+    of an older Runtime)."""
+    desc = row.get("describe") or {}
+    return (isinstance(desc, dict) and isinstance(desc.get("capabilities"), list)
+            and capability in desc["capabilities"] and row.get("state") == "ready")
+
+
 def location(place):
     return "User" if place == "standalone" else place.capitalize()
 
@@ -156,6 +164,7 @@ class Runtimes(QWidget):
 
     def clear(self):
         self.buttons = []
+        self.rows = []
         self.operations = []
         body = QWidget()
         self.grid = QGridLayout(body)
@@ -171,6 +180,7 @@ class Runtimes(QWidget):
             self.status.setText("Discovery failed. " + error)
             return
         rows = data["runtimes"]
+        self.rows = rows
         ops = data.get("runtime_operations")
         self.operations = ops if isinstance(ops, list) else []
         self.steam = data["steam"].get("state") == "found"
@@ -264,10 +274,10 @@ class Runtimes(QWidget):
     def remove(self, row):
         if self.phase or self.uncertain or not self.host.refresh.isEnabled():
             return
-        desc = row.get("describe") or {}
-        if (not isinstance(desc, dict) or not isinstance(desc.get("capabilities"), list)
-                or "runtime-remove-registered" not in desc["capabilities"]):
-            self.report("This runtime lacks checked removal support. It will stay installed.")
+        if not (removable(row) or any(other is not row and removable(other, "runtime-remove-other")
+                                      for other in self.rows)):
+            self.report("This runtime is too old to remove itself. Install a newer runtime, which can remove it; "
+                        "until then it stays installed.")
             return
         if not row.get("root") or row["root"] != row["path"]:
             self.report("This installation has no unique managed location. It will stay installed.")

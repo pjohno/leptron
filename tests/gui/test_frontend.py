@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 from PySide6.QtCore import QEventLoop, Qt, QTimer
 from PySide6.QtWidgets import QApplication
@@ -140,9 +141,18 @@ else:
         wait_until(w.refresh.isEnabled)
         page = w.runtimes
         row = dict(version="v1.0.0", root="/a", path="/a", place="standalone", tool_id="one")
+        page.rows = [row]
         page.remove(row)
-        self.assertIn("lacks checked", page.message.text())
+        self.assertIn("too old to remove itself", page.message.text())
         self.assertFalse(page.job.busy)
+        # A newer installed Runtime can remove it for it (decision 228).
+        newer = dict(row, root="/n", path="/n", tool_id="two", state="ready",
+                     describe={"capabilities": ["runtime-dependencies", "runtime-remove-other"]})
+        page.rows = [row, newer]
+        with unittest.mock.patch.object(page, "run") as run:
+            page.remove(row)
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[:2], ("prepare", ["remove", "/a"]))
         page.row = row
         page.args = ["remove", "/a"]
         plan = dict(runtime="/a", version=row["version"], tool_id="one", registration=None,
