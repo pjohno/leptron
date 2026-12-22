@@ -1017,7 +1017,8 @@ def steam_text(args, result):
     lines = ui.columns(rows) if len(rows) > 1 else ["No Steam shortcuts use a Lepton Runtime."]
     if any(row["kind"] == "google-play" for row in result["shortcuts"]):
         lines += ["", "\"{}\" no longer starts: add the Play Store APK to the Library instead. Remove the old "
-                  "shortcut with 'leptron steam remove --google-play' (Steam closed); its data is kept.".format(
+                  "shortcut with 'leptron steam remove --google-play' (Steam closed); its data is kept until "
+                  "'leptron profile remove-google-play'.".format(
                       next(row["name"] for row in result["shortcuts"] if row["kind"] == "google-play"))]
         stale = [row for row in stale if row["kind"] != "google-play"]
     if stale:
@@ -1107,7 +1108,7 @@ def add_transaction_options(parser, action):
 
 CONFIRMABLE = {("menu",), ("uninstall",), ("reset",), ("profile", "copy"), ("profile", "restore"), ("profile", "delete-backup"),
                ("profile", "migrate"), ("profile", "backup"), ("profile", "remove"), ("profile", "adopt"),
-               ("profile", "clean"), ("library", "empty"), ("library", "remove"), ("runtime", "remove"),
+               ("profile", "clean"), ("profile", "remove-google-play"), ("library", "empty"), ("library", "remove"), ("runtime", "remove"),
                ("storage",)}
 
 
@@ -1186,7 +1187,7 @@ def application_text(args, result):
     if getattr(args, "dry_run", False) and digest_of(result):
         return "\n".join(summary_lines(result) + ["Nothing was changed (--dry-run)."])
     command = args.command
-    if command == "menu":
+    if command == "menu" or command == "profile" and args.profile_command == "remove-google-play":
         return "\n".join(result["summary"])
     if command == "runtime" and args.runtime_command == "use":
         chosen = result.get("preferred_runtime")
@@ -1372,6 +1373,8 @@ def application_operation(args):
                   else application.batch_cleanup(args, "uninstall"))
     elif args.command == "profile" and args.profile_command == "clean":
         result = application.batch_cleanup(args, "remove")
+    elif args.command == "profile" and args.profile_command == "remove-google-play":
+        result = application.remove_google_play(args)
     elif args.command == "uninstall":
         result = application.uninstall(args)
     elif args.command == "profile" and args.profile_command == "remove":
@@ -1699,6 +1702,12 @@ def build_parser():
     add_transaction_options(clean, "profile-clean")
     clean.set_defaults(handler=cmd_application)
     parsers[("profile", "clean")] = clean
+    old_play = actions.add_parser("remove-google-play",
+                                  help="preview or delete the old Google Play (Lepton) shortcut's shared data")
+    old_play.add_argument("--runtime", metavar="R")
+    add_transaction_options(old_play, "remove-google-play")
+    old_play.set_defaults(handler=cmd_application)
+    parsers[("profile", "remove-google-play")] = old_play
     uninstall = commands.add_parser("uninstall", help="remove a Library application, keeping its User Data by default")
     uninstall.add_argument("app", metavar="APP")
     data_policy = uninstall.add_mutually_exclusive_group()

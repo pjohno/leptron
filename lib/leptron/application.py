@@ -877,6 +877,29 @@ def remove_unverified(args):
         "This includes all saves and shared files. The app and other profiles will be kept."])
 
 
+def remove_google_play(args):
+    """Delete the old Google Play (Lepton) shortcut's shared Android data
+    through a Runtime that can find and check it (interface 1.9,
+    decision 230). It has no Library receipt, so no other removal sees it."""
+    tool, _ = session_runtime("google-play-data-remove", args.runtime)
+    command = ["google-play-data", "remove"]
+    if args.yes and not getattr(args, "dry_run", False):
+        command += ["--yes", "--expect", args.expect]
+    result = require_ok(runtime.call(tool, command, 1800))
+    if result.get("state") == "removed":
+        return dict(result, summary=["Deleted the old Google Play data:"] + list(result.get("removed") or []))
+    if result.get("state") != "planned":
+        return dict(result, summary=[result.get("message") or "Nothing was changed."])
+    lines = ["Permanently delete the old Google Play (Lepton) shortcut's Android data?"]
+    lines += ["  {} ({})".format(row["path"], ui.size(row.get("size"))) for row in result.get("profiles") or []]
+    lines.append("This deletes every game installed through it, their saves and the Google sign-in. The Play "
+                 "Store app in your Library, its own App Profile and the Steam shortcut are kept.")
+    blockers = (result.get("plan") or {}).get("blockers") or []
+    if blockers:
+        lines += ["It cannot be deleted now:"] + ["  " + item for item in blockers]
+    return dict(result, summary=lines)
+
+
 def remove_profile(args):
     """Remove by app and kind, retained package, or exact profile path."""
     if getattr(args, "unverified", False):

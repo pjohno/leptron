@@ -14,6 +14,8 @@ Leptron uses semantic versioning. Builds before the first release are
   **Install runtime from file** for local bundles, asking before an unsigned one.
 - Accept an XAPK named `.zip`, as download sites often serve it; the contents decide.
 - Show profile backups in a compact table with full backup IDs and a deletion hint.
+- `profile remove-google-play` deletes the old Google Play (Lepton) shortcut's shared data after a
+  review (needs a Runtime with interface 1.9).
 - `runtime remove` (and the Runtimes page) can remove a Runtime too old to remove itself: a newer
   installed Runtime (interface 1.8) runs the same checks and removes it.
 - Remove `steam add/update/artwork --google-play`: the Play Store is a Library app now (install its

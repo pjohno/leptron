@@ -136,6 +136,35 @@ class SteamIntegration(SteamHome):
         self.assertEqual(shortcuts.listing(self.steam, {}, everything=True)[0], [])
         self.assertTrue(launch.is_file())  # Leptron leaves the old launch file alone
 
+    def test_the_old_google_play_data_is_deleted_after_review(self):
+        # Decision 230: the Runtime finds and checks the shared profile;
+        # Leptron previews, asks, then applies exactly the reviewed plan.
+        path = str(self.steam / "steamapps/compatdata/3123456789")
+        calls = []
+
+        def call(tool, args, timeout):
+            args = [str(arg) for arg in args]
+            calls.append(args)
+            self.assertEqual(args[:2], ["google-play-data", "remove"])
+            plan = {"action": "google-play-data-remove", "blockers": [], "profiles": [{"path": path}]}
+            if "--yes" not in args:
+                return {"status": "ok", "result": {"state": "planned", "digest": "d" * 64, "plan": plan,
+                                                   "profiles": [{"path": path, "size": 3 << 30}]}}
+            self.assertEqual(args[args.index("--expect") + 1], "d" * 64)
+            return {"status": "ok", "result": {"state": "removed", "removed": [path], "plan": plan}}
+
+        with mock.patch("leptron.runtime.call", call):
+            code, out, err = self.main("profile", "remove-google-play", "--dry-run")
+            self.assertEqual(code, 0, err)
+            self.assertIn(path, out)
+            self.assertIn("every game installed through it", out)
+            self.assertIn("Nothing was changed", out)
+            self.assertEqual(len(calls), 1)
+            code, out, err = self.main("profile", "remove-google-play", "--yes")
+            self.assertEqual(code, 0, err)
+            self.assertIn("Deleted the old Google Play data", out)
+        self.assertEqual([("--yes" in args) for args in calls], [False, False, True])
+
     def test_runtime_use_points_out_the_shortcuts(self):
         self.add_old_shortcut()
         code, out, err = self.main("runtime", "use", "0.5.0-dev.41", "--app", "com.example.game")

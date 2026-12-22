@@ -526,6 +526,11 @@ Base or an idle profile. No operation stops a running app on your behalf.
 - `profile adopt PACKAGE` previews recording a checked legacy retention entry
   in the versioned guard. `profile list --kept` lists profiles with a local
   guard. `profile clean` previews guarded profiles with no matching app.
+- `profile remove-google-play` previews deleting the shared Android data of
+  the old "Google Play (Lepton)" shortcut (games installed through it, their
+  saves and the sign-in). It has no Library receipt, so only this finds it.
+  A Runtime with `google-play-data-remove` (interface 1.9) checks the folder
+  and refuses while anything uses it.
 - `library empty` previews uninstalling all app entries and retaining their
   profiles. `library remove` removes the marker and clears Leptron's
   selection when the directory contains only that marker.
