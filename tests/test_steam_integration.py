@@ -165,6 +165,107 @@ class SteamIntegration(SteamHome):
             self.assertIn("Deleted the old Google Play data", out)
         self.assertEqual([("--yes" in args) for args in calls], [False, False, True])
 
+    def test_removing_a_runtime_switches_its_apps_and_shortcuts_first(self):
+        # An app preferring the Runtime, its Steam shortcut and the choice for
+        # new apps move to another Runtime of the same kind; only then is the
+        # Runtime asked, with a fresh plan, to remove itself (Steam closed).
+        from leptron import application, settings, steam_shortcuts as shortcuts
+        from steam_home import runtime_entry
+        self.runtimes.append(runtime_entry("0.5.0-dev.42"))
+        for entry in self.runtimes:
+            entry.update(duplicate=False, path=entry["root"], registration=None)
+            entry["describe"].update(root=entry["root"], image_id="i" + entry["tool_id"], base_id="b" * 64,
+                                     capabilities=entry["describe"]["capabilities"]
+                                     + ["runtime-dependencies", "runtime-remove-registered"])
+        gone, kept = self.runtimes[0], self.runtimes[2]
+        self.prefer("0.5.0-dev.41")
+        appid = self.add_old_shortcut(gone["tool_id"])
+        settings.set_new_apps_runtime(gone)
+        calls = []
+
+        def call(tool, args, timeout):
+            args = [str(arg) for arg in args]
+            calls.append(args)
+            self.assertEqual((tool, args[0]), (gone["root"], "runtime-dependencies"))
+            config = json.loads((self.directory / "config.json").read_text())
+            switched = config["preferred_runtime"]["tool_id"] == kept["tool_id"]
+            plan = {"runtime": gone["root"], "tool_id": gone["tool_id"], "version": gone["version"],
+                    "registration": None, "allocated_bytes": 1 << 30, "warnings": [], "preserve_bases": [],
+                    "assignments": [] if switched else [{"library": str(self.root), "package": "com.example.game"}],
+                    "steam_selections": [] if switched else [{"appid": appid, "name": "Example Game"}],
+                    "blockers": [] if switched else [application.APP_PREFERENCES, application.STEAM_SELECTIONS]}
+            digest = ("e" if switched else "c") * 64
+            if "--yes" in args:
+                self.assertTrue(switched)
+                self.assertEqual(args[args.index("--expect") + 1], digest)
+                return {"status": "ok", "result": {"state": "removed", "path": gone["root"], "digest": digest}}
+            return {"status": "ok", "result": {"state": "planned", "digest": digest, "plan": plan}}
+
+        ok = lambda tool, *a, **k: {"status": "ok", "result": next(
+            e["describe"] for e in self.runtimes if e["root"] == str(tool))}
+        with mock.patch("leptron.runtime.call", call), mock.patch("leptron.runtime.describe", ok), \
+                mock.patch("leptron.runtime.verify", ok), mock.patch("leptron.discovery.trust_problem",
+                                                                       lambda path: None), \
+                mock.patch("leptron.application.profile_google_apps", lambda *a, **k: None):
+            code, out, err = self.main("--json", "runtime", "remove", gone["root"], "--dry-run")
+            self.assertEqual(code, 0, out + err)
+            preview = json.loads(out)
+            self.assertEqual(preview["plan"]["blockers"], [])
+            switches = preview["plan"]["switches"]
+            self.assertEqual([(a["package"], a["to"]) for a in switches["apps"]], [("com.example.game", kept["root"])])
+            self.assertEqual([(s["appid"], s["to_tool"]) for s in switches["shortcuts"]], [(appid, kept["tool_id"])])
+            self.assertEqual(switches["new_apps"]["to"], kept["root"])
+            self.assertIn("Apps that will use Runtime 0.5.0-dev.42 instead: Example Game.", preview["summary"])
+            # Steam running: nothing is switched or removed.
+            process = self.steam_running()
+            code, out, err = self.main("--json", "runtime", "remove", gone["root"], "--yes", "--expect",
+                                       preview["digest"])
+            self.assertEqual(code, 3, out + err)
+            self.assertEqual(shortcuts.assignments(self.steam), {appid: gone["tool_id"]})
+            (process / "comm").unlink()
+            process.rmdir()
+            code, out, err = self.main("--json", "runtime", "remove", gone["root"], "--yes", "--expect", "f" * 64)
+            self.assertEqual(json.loads(out)["reason"], "changed")
+            code, out, err = self.main("--json", "runtime", "remove", gone["root"], "--yes", "--expect",
+                                       preview["digest"])
+            self.assertEqual(code, 0, out + err)
+            self.assertEqual(json.loads(out)["state"], "removed")
+        self.assertEqual(shortcuts.assignments(self.steam), {appid: kept["tool_id"]})
+        self.assertEqual(json.loads((self.directory / "config.json").read_text())["preferred_runtime"]["tool_id"],
+                         kept["tool_id"])
+        self.assertEqual(settings.new_apps_runtime()["path"], kept["root"])
+        self.assertEqual(sum("--yes" in args for args in calls), 1)
+
+    def test_a_runtime_with_removal_switches_removes_an_older_one(self):
+        # Interface 1.10: a Runtime that reports what to switch removes an
+        # older one for it, even one that could remove itself.
+        from steam_home import runtime_entry
+        self.runtimes.append(runtime_entry("0.5.0-dev.42"))
+        for entry in self.runtimes:
+            entry.update(duplicate=False, path=entry["root"], registration=None)
+            entry["describe"].update(root=entry["root"], image_id="i" + entry["tool_id"], base_id="b" * 64,
+                                     capabilities=entry["describe"]["capabilities"]
+                                     + ["runtime-dependencies", "runtime-remove-registered"])
+        gone, newer = self.runtimes[0], self.runtimes[2]
+        newer["describe"]["capabilities"] += ["runtime-remove-other", "runtime-remove-switches"]
+        calls = []
+
+        def call(tool, args, timeout):
+            calls.append((tool, [str(arg) for arg in args]))
+            return {"status": "ok", "result": {"state": "planned", "digest": "c" * 64, "plan": {
+                "runtime": gone["root"], "tool_id": gone["tool_id"], "version": gone["version"],
+                "registration": None, "blockers": []}}}
+
+        ok = lambda tool, *a, **k: {"status": "ok", "result": next(
+            e["describe"] for e in self.runtimes if e["root"] == str(tool))}
+        with mock.patch("leptron.runtime.call", call), mock.patch("leptron.runtime.describe", ok), \
+                mock.patch("leptron.discovery.trust_problem", lambda path: None):
+            code, out, err = self.main("--json", "runtime", "remove", gone["root"], "--dry-run")
+        self.assertEqual(code, 0, out + err)
+        tool, args = calls[-1]
+        self.assertEqual(tool, newer["root"])
+        self.assertEqual(args[args.index("--target") + 1], gone["root"])
+
     def test_runtime_use_points_out_the_shortcuts(self):
         self.add_old_shortcut()
         code, out, err = self.main("runtime", "use", "0.5.0-dev.41", "--app", "com.example.game")

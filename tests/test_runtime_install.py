@@ -479,7 +479,7 @@ class Installs(HomeTestCase):
                              for line in (old / "calls.jsonl").read_text().splitlines()))
         self.assertTrue(old.exists())
 
-    def test_removal_respects_default_and_requires_verified_result(self):
+    def test_removal_clears_the_new_apps_choice_and_requires_verified_result(self):
         identity = self.identity()
         identity["describe"]["capabilities"].extend(["runtime-dependencies", "runtime-remove-registered"])
         self.published(identity)
@@ -487,17 +487,27 @@ class Installs(HomeTestCase):
         root = Path(row["root"])
         args = ("runtime", "remove", root)
         self.run_json("runtime", "use", "0.5.0", "--new-apps")
-        self.assertEqual(self.run_json(*args, "--dry-run", check=3)["reason"], "runtime-preferred")
-        self.run_json("runtime", "use", "--default", "--new-apps")
         behaviour = root / "behaviour.json"
         data = json.loads(behaviour.read_text())
         data["runtime-dependencies"] = {"json": {"status": "ok", "state": "removed",
                                                 "path": str(root), "digest": "a" * 64}}
         behaviour.write_text(json.dumps(data))
         self.assertEqual(self.run_json(*args, "--dry-run", check=3)["reason"], "invalid-plan")
-        self.assertEqual(self.run_json(*args, "--yes", "--expect", "a" * 64, check=1)["reason"],
+        # No other Runtime: Leptron will ask which Runtime each new app uses.
+        data["runtime-dependencies"] = {"json": {"status": "ok", "state": "planned", "digest": "c" * 64, "plan": {
+            "runtime": str(root), "blockers": [], "tool_id": row["tool_id"], "version": row["version"],
+            "registration": row.get("registration")}}}
+        behaviour.write_text(json.dumps(data))
+        preview = self.run_json(*args, "--dry-run")
+        self.assertEqual(preview["plan"]["switches"]["new_apps"], {"to": None, "to_version": None})
+        self.assertIn("Leptron will ask which Runtime each new app uses.", preview["summary"])
+        self.assertEqual(self.run_json(*args, "--yes", "--expect", "a" * 64, check=3)["reason"], "changed")
+        # The Runtime answers "planned" again instead of removing: unknown outcome.
+        self.assertEqual(self.run_json(*args, "--yes", "--expect", preview["digest"], check=1)["reason"],
                          "outcome-unknown")
         self.assertTrue(root.exists())
+        config = json.loads((self.home / ".config/leptron/config.json").read_text())
+        self.assertIsNone(config["new_apps_runtime"])
 
     def test_install_a_release_by_version(self):
         self.published(self.identity("v0.5.0"), self.identity("v0.5.1"))

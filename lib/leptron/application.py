@@ -608,18 +608,189 @@ def dependencies(tool, desc, extra=()):
     return require_ok(runtime.call(tool, command, 1800))
 
 
-def remover_for(tool, found):
+def remover_for(tool, found, wanted=("runtime-remove-other",), required=True):
     """(root, description) of an installed Runtime that can remove the older
-    Runtime TOOL for it (runtime-remove-other, interface 1.8)."""
+    Runtime TOOL for it (runtime-remove-other, interface 1.8), with every
+    capability in WANTED; None when none has them and REQUIRED is False."""
     for entry in found["runtimes"]:
         desc = entry.get("describe") or {}
         if (entry["root"] != tool and entry["state"] == "ready" and not entry["duplicate"]
-                and "runtime-remove-other" in desc.get("capabilities", [])
+                and {"runtime-remove-other", *wanted} <= set(desc.get("capabilities", []))
                 and not discovery.trust_problem(Path(entry["root"]))):
             return entry["root"], desc
+    if not required:
+        return None
     raise transactions.Refusal("runtime-capability", "This Runtime is too old to remove itself safely. Install a "
                                "newer Lepton Runtime (interface 1.8 or later), which can remove it; until then it "
                                "stays installed.")
+
+
+# The Runtime reports these two blockers with the items behind them; Leptron
+# resolves them itself by switching (or clearing) every listed item first.
+APP_PREFERENCES = "Some Library applications still prefer this Runtime."
+STEAM_SELECTIONS = "Steam still starts some shortcuts with this Runtime."
+
+
+def removal_switches(tool, desc, found, wanted):
+    """What Leptron changes before Runtime TOOL is removed: each Library app
+    that prefers it, each Steam shortcut it starts and the choice for new
+    apps move to another installed Runtime (WANTED, else the newest of the
+    same kind, with or without Google apps). An app whose data needs the
+    other kind keeps no preference instead and is asked next time."""
+    others = [entry for entry in found["runtimes"]
+              if entry["state"] == "ready" and entry["reason"] != "previous-copy" and not entry["duplicate"]
+              and entry["root"] != tool and entry.get("describe")]
+    if wanted:
+        entry, problem = discovery.choose(wanted, found)
+        if problem:
+            raise transactions.Refusal(problem["reason"], problem["message"])
+        if not entry or entry not in others:
+            raise transactions.Refusal("runtime-choice-required", "Switch to another installed, ready Runtime.")
+        others = [entry] + [item for item in others if item is not entry]
+    else:
+        others = ([e for e in others if e["describe"].get("gapps") == desc.get("gapps")]
+                  + [e for e in others if e["describe"].get("gapps") != desc.get("gapps")])
+    general = others[0] if others else None
+
+    def label(entry):
+        return short_name(dict(entry["describe"], path=entry["root"])) if entry else None
+
+    def same(value):
+        return isinstance(value, dict) and (value.get("tool_id") == desc["tool_id"] or (
+            isinstance(value.get("path"), str) and os.path.realpath(value["path"]) == tool))
+
+    apps, targets = [], {}
+    try:
+        chosen = transactions.selection()
+    except transactions.Refusal:
+        chosen = None
+    if chosen:
+        for directory in fmt.app_entries(chosen[0]):
+            package = directory.name
+            try:
+                _, config, _ = fmt.load_app(chosen[0], package)
+            except (ValueError, OSError):
+                continue
+            if not same(preference(config)):
+                continue
+            made_with = profile_google_apps(chosen[0], package)
+            target = next((e for e in others if not google_apps_conflict(config, package, made_with, e["describe"])),
+                          None)
+            targets[package] = target
+            apps.append({"package": package, "name": config.get("name") or package,
+                         "to": target["root"] if target else None, "to_version": label(target)})
+    shortcuts = []
+    try:
+        steam_root, rows, _ = shortcut_rows(None)
+    except transactions.Refusal:
+        steam_root, rows = None, []
+    for row in rows:
+        if row["tool"] != desc["tool_id"]:
+            continue
+        target = targets.get(row["package"], general) if row["kind"] == "library" else general
+        if target is not None and not target["describe"].get("steam_registered"):
+            target = next((e for e in others if e["describe"].get("steam_registered")), None)
+        shortcuts.append({"appid": row["appid"], "name": row["name"], "account": row["account"],
+                          "to_tool": target["describe"]["tool_id"] if target else None, "to_version": label(target)})
+    default = settings.load().get("new_apps_runtime")
+    if default is not None and (not isinstance(default, dict) or not default.get("tool_id")
+                                or not isinstance(default.get("path"), str)):
+        raise transactions.Refusal("runtime-preferred", "Check the saved Runtime selection for new apps first.")
+    new_apps = None
+    if default and same(default):
+        new_apps = {"to": general["root"] if general else None, "to_version": label(general)}
+    return {"apps": apps, "shortcuts": shortcuts, "new_apps": new_apps,
+            "library": [str(chosen[0]), chosen[1]] if chosen else None,
+            "steam": str(steam_root) if steam_root else None}
+
+
+def covered(plan, switches):
+    """The Runtime's blockers that Leptron's switches do not resolve."""
+    apps = {item["package"] for item in switches["apps"]}
+    library = (switches["library"] or [None])[0]
+    moved = {item["appid"] & 0xFFFFFFFF for item in switches["shortcuts"] if item["to_tool"]}
+    remaining = []
+    for blocker in plan["blockers"]:
+        if blocker == APP_PREFERENCES and all(row.get("library") == library and row.get("package") in apps
+                                              for row in plan.get("assignments") or []):
+            continue
+        if blocker == STEAM_SELECTIONS and all(int(row.get("appid", -1)) & 0xFFFFFFFF in moved
+                                               for row in plan.get("steam_selections") or []):
+            continue
+        remaining.append(blocker)
+    for item in switches["shortcuts"]:
+        if not item["to_tool"]:
+            remaining.append(f"Steam shortcut {item['name']} uses this Runtime and no other Runtime registered "
+                             "with Steam can take it. Install one into Steam, or remove the shortcut.")
+    return remaining
+
+
+def apply_switches(switches, settings_data, args):
+    from leptron import steam_shortcuts as shortcuts
+    groups = {}
+    for item in switches["shortcuts"]:
+        groups.setdefault(item["to_tool"], []).append(item["appid"])
+    if groups:
+        steam_closed(args)
+        try:
+            for tool_id, appids in sorted(groups.items()):
+                shortcuts.write(shortcuts.plan_update(switches["steam"], appids, tool_id))
+        except (shortcuts.SteamError, ValueError, UnicodeError) as exc:
+            raise steam_refusal(exc) from None
+    if switches["apps"]:
+        chosen = transactions.selection()
+        if [str(chosen[0]), chosen[1]] != switches["library"]:
+            raise transactions.Refusal("library-changed", "The selected Library changed. Review removal again.")
+        found = {entry["root"]: entry for entry in discovery.discover()["runtimes"]}
+        for item in switches["apps"]:
+            entry = found.get(item["to"]) if item["to"] else None
+            assignment = {"path": entry["root"], "tool_id": entry["describe"]["tool_id"]} if entry else None
+            with transactions.locked(chosen, item["package"], write=True) as root:
+                directory, config, _ = fmt.load_app(root, item["package"], verify=True)
+                transactions.ensure_selected(chosen)
+                fmt.atomic_json(directory / "config.json",
+                                dict(config, preferred_runtime=assignment, standalone_tool=assignment))
+    if switches["new_apps"]:
+        entry = next((e for e in discovery.discover()["runtimes"] if e["root"] == switches["new_apps"]["to"]), None)
+        settings_data["new_apps_runtime"] = None if entry is None else {
+            "tool_id": entry["describe"]["tool_id"], "version": entry["describe"].get("version"), "path": entry["root"]}
+        # Committed now, like the apps and shortcuts, even if removal then fails.
+        settings.save(settings_data)
+
+
+def removal_summary(row, plan):
+    switches = plan["switches"]
+    lines = ["Remove Lepton Runtime {} ({}).".format(short_name(row.get("describe") or row),
+                                                     ui.size(plan.get("allocated_bytes")))]
+    moved = {}
+    for item in switches["apps"]:
+        moved.setdefault(item["to_version"], []).append(item["name"])
+    for version, names in sorted(moved.items(), key=lambda pair: str(pair[0])):
+        if version:
+            lines.append("Apps that will use Runtime {} instead: {}.".format(version, ", ".join(names)))
+        else:
+            lines.append("Apps that will have no preferred Runtime (their data needs the other kind, with or "
+                         "without Google apps; Leptron asks when they start): {}.".format(", ".join(names)))
+    shortcuts = {}
+    for item in switches["shortcuts"]:
+        if item["to_tool"]:
+            shortcuts.setdefault(item["to_version"], []).append(item["name"])
+    for version, names in sorted(shortcuts.items()):
+        lines.append("Steam shortcuts that will start with Runtime {}: {} (Steam must be closed).".format(
+            version, ", ".join(names)))
+    if switches["new_apps"]:
+        version = switches["new_apps"]["to_version"]
+        lines.append("New apps will use Runtime {}.".format(version) if version else
+                     "Leptron will ask which Runtime each new app uses.")
+    if plan.get("preserve_bases"):
+        lines.append("First, the Android base these profiles need is copied into them: {}.".format(
+            ", ".join(plan["preserve_bases"])))
+    for warning in plan.get("warnings") or []:
+        lines.append("Note: " + warning)
+    lines.append("App data is kept.")
+    for blocker in plan["blockers"]:
+        lines.append("Cannot remove: " + blocker)
+    return lines
 
 
 def remove_runtime(args):
@@ -641,7 +812,7 @@ def remove_runtime(args):
                                    "Choose a unique, trusted standalone or Steam installation with a current interface.")
     tool = row["root"]
     apply = args.yes and not args.dry_run
-    with settings.edit() if apply else contextlib.nullcontext():
+    with settings.edit() if apply else contextlib.nullcontext() as settings_data:
         if discovery.trust_problem(Path(tool)):
             raise transactions.Refusal("untrusted", "The Runtime folder is no longer trusted.")
         desc = require_ok(runtime.describe(tool))
@@ -651,40 +822,59 @@ def remove_runtime(args):
         if not {"runtime-dependencies", "runtime-remove-registered"} <= set(desc["capabilities"]):
             helper, helper_desc = remover_for(tool, found)
             target = ["--target", tool]
+        if "runtime-remove-switches" not in helper_desc["capabilities"]:
+            # A newer Runtime (interface 1.10) reports what to switch first,
+            # so it removes an older one that apps or shortcuts still use.
+            better = remover_for(tool, found, ("runtime-remove-switches",), required=False)
+            if better:
+                (helper, helper_desc), target = better, ["--target", tool]
         if any(not desc.get(k) or desc[k] != row["describe"].get(k)
                for k in ("root", "tool_id", "version", "image_id", "base_id")) or desc["root"] != tool:
             raise transactions.Refusal("changed", "The selected Runtime changed. Refresh the list.")
-        default = settings.load().get("new_apps_runtime")
-        if default is not None and (not isinstance(default, dict) or not default.get("tool_id")
-                                    or not isinstance(default.get("path"), str)):
-            raise transactions.Refusal("runtime-preferred", "Check the saved Runtime selection for new apps first.")
-        if default and (os.path.realpath(default["path"]) == tool or default["tool_id"] == desc["tool_id"]):
-            raise transactions.Refusal("runtime-preferred", "Change the Runtime selected for new apps first.")
-        command = ["--remove"]
-        if apply:
-            if not args.expect:
-                raise transactions.Refusal("confirmation-required", "Confirm the reviewed Runtime removal plan.")
-            require_ok(runtime.verify(tool))
-            command.extend(["--yes", "--expect", args.expect])
+
+        def preview():
+            result = dependencies(helper, helper_desc, ["--remove"] + target)
+            if (result.get("state") != "planned" or not isinstance(result.get("plan"), dict)
+                    or result["plan"].get("runtime") != tool or not isinstance(result["plan"].get("blockers"), list)
+                    or result["plan"].get("tool_id") != desc["tool_id"]
+                    or result["plan"].get("version") != desc["version"]
+                    or result["plan"].get("registration") != row["registration"]
+                    or not isinstance(result.get("digest"), str) or not fmt.DIGEST.fullmatch(result["digest"])):
+                raise transactions.Refusal("invalid-plan", "The Runtime did not return a checked removal plan.")
+            return result
+
+        result = preview()
+        switches = removal_switches(tool, desc, found, getattr(args, "switch_to", None))
+        plan = dict(result["plan"], blockers=covered(result["plan"], switches), switches=switches)
+        digest = transactions.plan_digest([result["digest"], switches])
+        if not apply:
+            return dict(result, plan=plan, digest=digest, runtime_digest=result["digest"],
+                        summary=removal_summary(row, plan))
+        if not args.expect:
+            raise transactions.Refusal("confirmation-required", "Confirm the reviewed Runtime removal plan.")
+        if args.expect != digest:
+            raise transactions.Refusal("changed", "The removal plan changed. Review it again.")
+        if plan["blockers"]:
+            raise transactions.Refusal("runtime-dependencies", "Cannot remove this Runtime. " + plan["blockers"][0])
+        require_ok(runtime.verify(tool))
+        apply_switches(switches, settings_data, args)
+        # The Runtime checks everything again, now with nothing pointing at it.
+        fresh = preview()
+        if fresh["plan"]["blockers"]:
+            raise transactions.Refusal("runtime-dependencies", "The apps and shortcuts were switched, but the Runtime "
+                                       "still cannot be removed: " + fresh["plan"]["blockers"][0])
         try:
-            result = dependencies(helper, helper_desc, command + target)
+            done = dependencies(helper, helper_desc, ["--remove", "--yes", "--expect", fresh["digest"]] + target)
         except RuntimeFailure as exc:
-            if not apply or exc.outcome["status"] != "error":
+            if exc.outcome["status"] != "error":
                 raise
-            result = {}
-        if apply:
-            if (result.get("state") != "removed" or result.get("path") != tool
-                    or result.get("digest") != args.expect or os.path.lexists(tool)
-                    or row["registration"] and os.path.lexists(row["registration"])):
-                raise RuntimeFailure(runtime.outcome(tool, "error", "outcome-unknown",
-                                     "Removal could not be confirmed. Check the installation and registration before retrying."))
-        elif (result.get("state") != "planned" or not isinstance(result.get("plan"), dict)
-              or result["plan"].get("runtime") != tool or not isinstance(result["plan"].get("blockers"), list)
-              or result["plan"].get("tool_id") != desc["tool_id"] or result["plan"].get("version") != desc["version"]
-              or result["plan"].get("registration") != row["registration"]
-              or not isinstance(result.get("digest"), str) or not fmt.DIGEST.fullmatch(result["digest"])):
-            raise transactions.Refusal("invalid-plan", "The Runtime did not return a checked removal plan.")
-        return result
+            done = {}
+        if (done.get("state") != "removed" or done.get("path") != tool
+                or done.get("digest") != fresh["digest"] or os.path.lexists(tool)
+                or row["registration"] and os.path.lexists(row["registration"])):
+            raise RuntimeFailure(runtime.outcome(tool, "error", "outcome-unknown",
+                                 "Removal could not be confirmed. Check the installation and registration before retrying."))
+        return dict(done, digest=args.expect, switches=switches)
 
 
 def free_previous(args):

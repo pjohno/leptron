@@ -181,8 +181,18 @@ else:
         page.args = ["remove", "/a"]
         page.phase = "prepare"
         plan = dict(runtime="/a", version="v1.0.0", tool_id="one", registration=None, blockers=[])
-        QTimer.singleShot(0, lambda: self.app.activeModalWidget().reject())
-        page.received(dict(status="ok", state="planned", plan=plan, digest="a" * 64), "")
+        shown = []
+
+        def answer():
+            box = self.app.activeModalWidget()
+            shown.append(box.informativeText())
+            box.reject()
+
+        QTimer.singleShot(0, answer)
+        summary = ["Remove Lepton Runtime 1.0.0 (1.0 GB).", "Apps that will use Runtime 2.0.0 instead: Game.",
+                   "App data is kept."]
+        page.received(dict(status="ok", state="planned", plan=plan, digest="a" * 64, summary=summary), "")
+        self.assertIn("Apps that will use Runtime 2.0.0 instead: Game.", shown[0])
         self.assertIn("Cancelled", page.message.text())
         self.assertFalse(page.job.busy)
         page.phase = "execute"
@@ -517,7 +527,7 @@ else:
         self.assertIsNone(play.runtimes.itemData(1))
         self.assertEqual(play.runtimes.itemData(1, Qt.ItemDataRole.ToolTipRole), "Delete its App Profile first")
 
-    def test_play_filters_compatibility_and_keeps_selection_local(self):
+    def test_play_filters_compatibility_and_saves_the_chosen_runtime(self):
         page = self.catalogue()
         play = page.play
         wait_until(lambda: not play.lookup.busy)
@@ -538,12 +548,30 @@ else:
         play.populate(dict(application=app, runtimes=rows), "")
         self.assertEqual(play.runtimes.count(), 2)
         self.assertIn("User", play.runtimes.currentText())
+        from unittest.mock import patch
         play.runtimes.setCurrentIndex(1)
-        play.choose()
-        self.assertIn("Steam", play.runtimes.currentText())
-        self.assertIsNone(play.pid)
-        self.assertFalse(page.job.busy)
-        self.assertEqual(app["preferred_runtime"]["path"], "/a")
+        with patch.object(play.saver, "start") as save:
+            play.choose()
+            # Saved at once through the CLI; nothing is launched.
+            save.assert_called_once_with(app_args=["runtime", "use", "/b", "--app", page.selected])
+            self.assertIn("Steam", play.runtimes.currentText())
+            self.assertIsNone(play.pid)
+            self.assertFalse(play.runtimes.isEnabled())
+            self.assertFalse(play.button.isEnabled())
+            play.saved(dict(status="ok", name="Game", package=page.selected, stale_shortcuts=1), "")
+            self.assertIn("Game will use runtime 2.", page.message.text())
+            self.assertIn("Steam shortcuts", page.message.text())
+            self.assertEqual(play.preferred_root, "/b")
+            self.assertTrue(play.runtimes.isEnabled())
+            play.choose()  # the saved choice again: nothing to save
+            save.assert_called_once()
+            play.runtimes.setCurrentIndex(0)
+            play.choose()
+            with patch.object(play, "select") as reload:
+                play.saved(dict(status="refused", message="Choose a Runtime with Google apps"), "")
+                reload.assert_called_once()
+            self.assertIn("not saved", page.message.text())
+            self.assertIn("Google apps", page.message.text())
         play.select()
         wait_until(lambda: not play.lookup.busy)
         play.populate(dict(application=dict(app, revision="other"), runtimes=rows), "")

@@ -28,6 +28,11 @@ class Play(QWidget):
         self.watch.start()
         self.lookup = Query(cli, "app-runtime", self, cache=page.host.cache)
         self.lookup.completed.connect(self.populate)
+        # A Runtime chosen here is saved at once as the app's preference.
+        self.saver = Query(cli, "app-runtime-use", self, cache=page.host.cache)
+        self.saver.completed.connect(self.saved)
+        self.preferred_root = None
+        self.saving = None
         # During a sign-in: the profile's Google device ID, for Google's
         # uncertified-device registration, once Android has made one.
         self.signing = None
@@ -120,7 +125,10 @@ class Play(QWidget):
         self.sign_in.setEnabled(bool(google and self.page.ready and not session and not self.pid))
         if self.signing and (self.signing[0] != self.page.selected or not (session or self.pid)):
             self.stop_signing()
-        self.runtimes.setEnabled(bool(self.page.ready and not session and self.runtimes.count()))
+        self.runtimes.setEnabled(bool(self.page.ready and not session and self.runtimes.count()
+                                      and not self.saving))
+        if self.saving:
+            self.button.setEnabled(False)
 
     def activate(self):
         session = self.active.get(self.page.selected)
@@ -135,12 +143,43 @@ class Play(QWidget):
             self.launch()
 
     def choose(self):
-        # Preserve an explicit selection through a staged update or refresh.
-        # Only Android startup may change the saved preference.
-        if self.runtimes.currentData():
-            self.choice = (self.page.target, self.page.selected, self.runtimes.currentData()[0])
+        # Preserve an explicit selection through a staged update or refresh,
+        # and save it as the app's preferred Runtime straight away.
+        data = self.runtimes.currentData()
+        if not data:
+            return
+        self.choice = (self.page.target, self.page.selected, data[0])
+        if data[0] == self.preferred_root or self.saver.busy:
+            return
+        self.saving = (self.page.target, self.page.selected, data[0], self.runtimes.currentText())
+        self.page.message.setText("Saving the runtime choice…")
+        self.saver.start(app_args=["runtime", "use", data[0], "--app", self.page.selected])
+        self.controls()
+
+    def saved(self, data, error):
+        saving, self.saving = self.saving, None
+        if self.page.host.closing or not saving:
+            return
+        target, package, root, label = saving
+        current = (self.page.target, self.page.selected)
+        if error or not data or data.get("status") != "ok":
+            message = error or (data or {}).get("message") or "The choice could not be saved."
+            if current == (target, package):
+                self.page.message.setText("The runtime choice was not saved. " + str(message))
+                self.choice = None
+                self.select()
+            return
+        if current != (target, package):
+            return
+        self.preferred_root = root
+        text = f"{data.get('name') or package} will use runtime {label.split(' · ')[0]}."
+        if data.get("stale_shortcuts"):
+            text += " Its Steam shortcuts still use another runtime: update them in Steam shortcuts."
+        self.page.message.setText(text)
+        self.controls()
 
     def select(self):
+        self.preferred_root = None
         self.runtimes.clear()
         self.runtimes.setPlaceholderText("Checking runtimes…")
         row = self.page.row
@@ -186,6 +225,7 @@ class Play(QWidget):
                     raise ValueError
                 if (entry["tool_id"] == preferred.get("tool_id") or entry["root"] == preferred.get("path")):
                     index = self.runtimes.count()
+                    self.preferred_root = entry["root"]
                 if self.choice == (self.page.target, row["package"], entry["root"]):
                     selected = self.runtimes.count()
                 desc = entry.get("describe") or {}
@@ -207,7 +247,7 @@ class Play(QWidget):
             self.runtimes.clear()
             reason = reason or "Refresh the Library and check the CLI version."
         self.runtimes.setPlaceholderText("Select runtime" if self.runtimes.count() else "No usable runtime")
-        self.runtimes.setToolTip(reason or "The Runtime remembers this choice after successful Android startup.")
+        self.runtimes.setToolTip(reason or "Choosing a runtime saves it for this app.")
         self.controls()
 
     def launch(self, sign_in=False):

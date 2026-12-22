@@ -47,8 +47,8 @@ The list shows the apps in the Library, their versions and their Runtimes.
   installs the app the first time it starts.
 - **▶ Play**: select a Runtime, then Play. Any installed Runtime can be
   chosen, as in Steam. One marked **needs migration** asks to migrate the app's
-  data when the app starts, and you can still say no. The Runtime is
-  remembered for the app once Android has started. **Stop** asks the running
+  data when the app starts, and you can still say no. Choosing a Runtime
+  saves it for the app straight away. **Stop** asks the running
   app to close cleanly. Runtimes with Google apps are marked **Google apps**.
   Once an app has data, Runtimes of the other kind are shown as **other
   Google apps** and can't be chosen: delete the app's App Profile first to
@@ -96,7 +96,12 @@ over a version to see its folder.
   A bundle without a signature (for example one you built yourself) only
   installs after you choose **Install anyway**; a bad signature is always
   refused.
-- **Remove**: checks the selected Runtime and asks you to confirm.
+- **Remove**: checks the selected Runtime and shows what changes before you
+  confirm. Apps that prefer it, Steam shortcuts that start with it and the
+  choice for new apps move to the newest other Runtime of the same kind
+  (with or without Google apps). An app whose data needs the other kind
+  keeps no preference and is asked next time. Steam must be closed when
+  shortcuts move. App data is always kept.
 
 Restart Steam after installing or removing a Runtime, so it sees the change.
 

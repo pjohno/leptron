@@ -1130,7 +1130,8 @@ def digest_of(result):
 
 def summary_lines(result):
     if result.get("summary"):
-        return list(result["summary"])
+        summary = result["summary"]
+        return summary.splitlines() if isinstance(summary, str) else list(summary)
     plan = result.get("plan")
     if isinstance(plan, dict) and isinstance(plan.get("actions"), list):
         # A Runtime reset plan: what is deleted, and what is kept.
@@ -1507,6 +1508,9 @@ def build_parser():
     parsers[("runtime", "use")] = using
     removing = rt_commands.add_parser("remove", help="preview or remove a checked Runtime")
     removing.add_argument("runtimes", metavar="R", nargs="+")
+    removing.add_argument("--switch-to", metavar="R",
+                          help="the Runtime that apps, Steam shortcuts and new apps using it move to "
+                               "(default: the newest of the same kind)")
     add_transaction_options(removing, "runtime-remove")
     removing.set_defaults(handler=cmd_runtime)
     parsers[("runtime", "remove")] = removing

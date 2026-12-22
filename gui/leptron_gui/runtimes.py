@@ -390,7 +390,11 @@ class Runtimes(QWidget):
             if plan["blockers"]:
                 self.finish("Cannot remove this runtime. " + plan["blockers"][0], "\n".join(plan["blockers"]))
                 return
-            note = "Application profiles will be kept."
+            summary = data.get("summary")
+            if not isinstance(summary, list) or not all(isinstance(line, str) for line in summary):
+                raise ValueError
+            # The first line names the Runtime, shown above already.
+            note = "\n".join(summary[1:]) or "Application profiles will be kept."
         registration = plan["registration"]
         if registration:
             note += "\nSteam registration will be " + ("added." if action == "Install" else "removed.")
@@ -429,4 +433,7 @@ class Runtimes(QWidget):
             if data["state"] != "removed" or data["path"] != self.args[1]:
                 raise ValueError
             text = f"Runtime {self.row['version']} removed."
+            switches = data.get("switches") or {}
+            if switches.get("apps") or switches.get("shortcuts") or switches.get("new_apps"):
+                text += " Apps and Steam shortcuts that used it were switched as shown."
         self.finish(text, refresh=True)

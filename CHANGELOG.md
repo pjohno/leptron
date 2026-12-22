@@ -5,6 +5,13 @@ Leptron uses semantic versioning. Builds before the first release are
 
 ## 0.1.0-dev.24 (unreleased)
 
+- `runtime remove` (and **Remove** on the Runtimes page) no longer refuses a Runtime that apps or
+  Steam shortcuts use: it shows them, moves them and the choice for new apps to the newest other
+  Runtime of the same kind (or `--switch-to R`), then removes it. Steam must be closed when
+  shortcuts move. With a Runtime of interface 1.10, Runtimes left without another with their image
+  are only named, and a never-preserved base is copied first. App data is always kept.
+- Launcher: choosing a Runtime for an app saves it straight away, not only when you press Play.
+- Fix previews whose summary is one text (such as `profile migrate`) printing one character per line.
 - The Steam Deck guide (docs/steam-deck.md) now holds what Lepton's own Deck guide covered:
   Touchscreen Native Support with a picture, choosing a game's Runtime, Google Play, and the
   clean-slate steps.

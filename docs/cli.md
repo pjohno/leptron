@@ -16,7 +16,7 @@ leptron runtime available [--prereleases] [--json]
 leptron runtime install VERSION|FILE [--steam | --standalone] [--reinstall] [--yes]
                         [--accept-unsigned] [--dry-run] [--json]
 leptron runtime install VERSION (--steam | --standalone) (--prepare | --yes --expect DIGEST) --json
-leptron runtime remove R (--dry-run | --yes --expect DIGEST) --json
+leptron runtime remove R [--switch-to R2] (--dry-run | --yes --expect DIGEST) --json
 leptron runtime update [R] [--steam | --standalone] [--yes] [--accept-unsigned] [--dry-run] [--json]
 leptron runtime use [R --new-apps | --default --new-apps] [--json]
 leptron version [--json]          # also: leptron --version
@@ -125,7 +125,9 @@ leptron runtime remove "$root" --yes --expect "$digest" --json
 The Runtime must advertise runtime-remove-registered and runtime-dependencies.
 Older tools remain visible. Close Steam before removal on hosts with native
 Steam. Preview can refuse or return `state=planned` with nonempty
-`plan.blockers`. In either case keep the installation. Successful removal
+`plan.blockers`. In either case keep the installation. `plan.switches`
+lists the apps, Steam shortcuts and new-app choice Leptron moves before
+removal; the confirmed digest covers them. Successful removal
 returns `state=removed`, path and digest. JSON execution requires --expect.
 Do not infer success from a process exit alone. On outcome-unknown or lost
 output during apply, inspect local inventory and registration before further
@@ -542,11 +544,20 @@ Base or an idle profile. No operation stops a running app on your behalf.
 - `runtime list --for APP` checks discovered Runtimes against the canonical
   profile. `runtime info R` includes available dependency evidence.
   `runtime remove R` previews removing one eligible standalone or Steam installation.
-  Incomplete evidence, bundled defaults, Steam registrations and
-  dependencies can block removal. Removal needs Steam closed and no running
-  app; a running app is named in the refusal. A Runtime too old to remove
+  Library apps that prefer it, Steam shortcuts that start with it and the
+  choice for new apps are switched first, to `--switch-to R2` or the newest
+  other Runtime of the same kind (with or without Google apps); an app
+  whose data needs the other kind keeps no preference instead. The preview
+  lists every change in `plan.switches` and the summary. Incomplete
+  evidence, bundled defaults, Steam registrations and running apps can
+  still block removal. Removal needs Steam closed and no running app; a
+  running app is named in the refusal. App data is never removed: a
+  profile left without its image is named, and a base that was never
+  preserved is copied into place first. A Runtime too old to remove
   itself (no `runtime-remove-registered`) is removed by a newer installed
   Runtime with `runtime-remove-other` (interface 1.8), with the same checks.
+  A Runtime with `runtime-remove-switches` (interface 1.10) is preferred for
+  removal, since its plan names exactly what to switch first.
 
 Leptron remembers the IDs and paths of previously selected Libraries in
 its own settings for dependency checks. Disconnecting one keeps that
