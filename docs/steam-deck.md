@@ -59,10 +59,14 @@ The Lepton Runtime is the Steam compatibility tool that runs Android.
    confirm.
 3. Start Steam again. The game is under **Non-Steam games**, with its Lepton
    Runtime already selected.
-4. In the game's controller layout, turn on **Touchscreen Native Support**:
-   Controller Settings > Edit Layout > Default Action Set > Always-On Command >
-   System.
-5. Switch back to Gaming Mode and play.
+4. Switch back to Gaming Mode. Before you start the game, turn on
+   **Touchscreen Native Support** in its controller layout: Controller
+   Settings > Edit Layout > Action Sets > Default > Add Always On Command >
+   System > Touchscreen Native Support. Without it, touching the screen
+   doesn't reach Android. The Deck's controls work as a gamepad.
+5. Play.
+
+![Always On Command set to Touchscreen Native Support](images/steam-deck-touchscreen-native-support.jpg)
 
 <!-- Screenshot: Add to Steam confirmation -->
 <!-- Screenshot: the game in Gaming Mode -->
@@ -80,6 +84,53 @@ a few seconds to save, but can't make it save.
   own Runtime until you change it.
 - **Remove a game:** Applications > **Uninstall** keeps its saves under
   **Saved data**, where **Delete…** removes them for good.
+
+## Choosing a game's Runtime
+
+Each game keeps the Runtime it was set up with, so installing a newer Runtime
+never changes what your games run on. To try another one, select it next to
+the game and press **▶ Play**. If the game's data needs moving to the new
+Runtime, Leptron asks first and keeps a backup; you can still say no. Once a
+game has data, Runtimes with Google apps and Runtimes without them can't be
+swapped. In Steam, choose the Lepton version under the game's
+**Properties > Compatibility**, as you would for Proton.
+
+## Google Play (Runtimes with Google apps)
+
+Official Runtimes have no Google apps. With a Runtime that has them (you build
+it yourself), select the game and that Runtime, then choose **Sign in to
+Google**: each game signs in separately. You can also import the Play Store's
+own APK as an app, run it with that Runtime, and install and play games from
+inside it. Lepton x86_64's
+[GAPPS.md](https://github.com/pjohno/lepton-x86_64/blob/main/GAPPS.md#the-play-store-as-a-library-app)
+explains both.
+
+The **Google Play (Lepton)** shortcut that Lepton v0.4 added no longer starts.
+`leptron steam remove --google-play` removes it, and
+`leptron profile remove-google-play` deletes its data after showing you what
+goes.
+
+## Starting again from a clean slate
+
+To remove everything Leptron and Lepton set up, use these steps in Konsole.
+Every removal shows what it would delete and asks first; add `--dry-run` to
+only look. Exit Steam first (Steam menu > Exit), and make sure no game is
+running.
+
+1. Remove the Steam shortcuts: `leptron steam remove APP` for each app (see
+   `leptron steam list`), and `leptron steam remove --google-play` for an old
+   **Google Play (Lepton)** shortcut.
+2. Uninstall each app with its data: `leptron uninstall APP --delete-data`.
+   Then remove kept App Profiles with `leptron profile clean`, and the old
+   Google Play shortcut's data with `leptron profile remove-google-play`.
+3. Remove the empty Library: `leptron library remove`.
+4. Remove each Lepton Runtime: `leptron runtime remove R`, or **Remove** on
+   the Runtimes page. A Runtime too old to remove itself is removed by a newer
+   one. Start Steam again afterwards.
+
+Leptron never deletes data you didn't confirm, and says what it kept.
+
+## Problems
 
 Problems with the Runtime itself, such as graphics, touch or game data, are
 covered in Lepton x86_64's

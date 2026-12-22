@@ -5,6 +5,9 @@ Leptron uses semantic versioning. Builds before the first release are
 
 ## 0.1.0-dev.24 (unreleased)
 
+- The Steam Deck guide (docs/steam-deck.md) now holds what Lepton's own Deck guide covered:
+  Touchscreen Native Support with a picture, choosing a game's Runtime, Google Play, and the
+  clean-slate steps.
 - Launcher: say that installing a Runtime can take several minutes.
 - Launcher: offer to update the CLI at start-up when the Launcher carries a newer one.
 - Launcher: restart by itself after the CLI changes (update, rollback or matching CLI), instead of

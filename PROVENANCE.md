@@ -27,6 +27,7 @@ from this list.
 | `docs/layout.md` | Original | MIT, The Leptron contributors |
 | `docs/runtime-interface.md` | Original | MIT, The Leptron contributors |
 | `docs/steam-deck.md` | Original | MIT, The Leptron contributors |
+| `docs/images/steam-deck-touchscreen-native-support.jpg` | Screenshot of Steam's controller settings on a Steam Deck, taken by the maintainer for Lepton's Steam Deck guide (Lepton 5e30e8b, `extra/screenshots/20261110095340_1.jpg`). It shows Valve's Steam interface. | MIT, The Leptron contributors (the screenshot); the Steam interface shown is Valve's |
 | `keys/allowed_signers` | The Lepton release public key, copied unchanged from Lepton's `compat_tool/release-keys/allowed_signers` (lepton-x86_64, commit 9f12237); the comment lines are new | n/a (public key); comments MIT, The Leptron contributors |
 | `keys/leptron_allowed_signers` | Original empty standalone signing configuration. | MIT, The Leptron contributors |
 | `lib/leptron/__init__.py` | Original | MIT, The Leptron contributors |
