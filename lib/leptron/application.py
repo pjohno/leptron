@@ -608,15 +608,21 @@ def dependencies(tool, desc, extra=()):
     return require_ok(runtime.call(tool, command, 1800))
 
 
+# Interface 1.12: only something running from a Runtime stops its removal;
+# every other finding is a warning (decision 193).
+NEVER_BLOCKED = "runtime-remove-never-blocked-by-checks"
+
+
 def removal_rank(desc):
-    """Newer removal rules first: 1.11 leaves apps and shortcuts to the
-    person, 1.10 reports what uses the Runtime; then the newest interface
-    and version."""
+    """Newer removal rules first: 1.12 never lets a check stop removal,
+    1.11 leaves apps and shortcuts to the person, 1.10 reports what uses the
+    Runtime; then the newest interface and version."""
     desc = desc or {}
     capabilities = set(desc.get("capabilities") or [])
     interface = desc.get("interface")
     minor = interface.get("minor") if isinstance(interface, dict) else None
-    return ("runtime-remove-leaves-references" in capabilities, "runtime-remove-switches" in capabilities,
+    return (NEVER_BLOCKED in capabilities,
+            "runtime-remove-leaves-references" in capabilities, "runtime-remove-switches" in capabilities,
             minor if isinstance(minor, int) else -1, discovery.semantic(desc.get("version")))
 
 
@@ -800,7 +806,7 @@ def removal_summary(row, plan):
             ", ".join(plan["preserve_bases"])))
     for warning in plan.get("warnings") or []:
         lines.append("Note: " + warning)
-    lines.append("App data is kept.")
+    lines.append("App data outside the Runtime's folder is kept.")
     for blocker in plan["blockers"]:
         lines.append("Cannot remove: " + blocker)
     return lines
@@ -838,7 +844,7 @@ def remove_runtime(args):
         # A newer installed Runtime has the current removal rules (1.10:
         # reports what uses it; 1.11: leaves apps and shortcuts to the person).
         better = remover_for(tool, found, required=False)
-        if better and removal_rank(better[1])[:3] > removal_rank(helper_desc)[:3]:
+        if better and removal_rank(better[1])[:4] > removal_rank(helper_desc)[:4]:
             (helper, helper_desc), target = better, ["--target", tool]
         if any(not desc.get(k) or desc[k] != row["describe"].get(k)
                for k in ("root", "tool_id", "version", "image_id", "base_id")) or desc["root"] != tool:
@@ -873,7 +879,9 @@ def remove_runtime(args):
             raise transactions.Refusal("changed", "The removal plan changed. Review it again.")
         if plan["blockers"]:
             raise transactions.Refusal("runtime-dependencies", "Cannot remove this Runtime. " + plan["blockers"][0])
-        require_ok(runtime.verify(tool))
+        if NEVER_BLOCKED not in helper_desc["capabilities"]:
+            require_ok(runtime.verify(tool))
+        # 1.12: a changed or damaged Runtime can be removed; the plan warns.
         apply_switches(switches, settings_data, args)
         # The Runtime checks everything again, now with nothing pointing at it.
         fresh = preview()

@@ -131,3 +131,12 @@ class Application(HomeTestCase):
             call.return_value = dict(status="ok", result=dict(sessions=[row]))
             self.assertEqual(application.sessions(args)["stopped"], [row["id"]])
             call.assert_called_with("runtime", ["stop", row["id"]], 120)
+
+    def test_a_runtime_that_never_blocks_removal_is_the_preferred_remover(self):
+        from leptron import application
+        old = dict(capabilities=["runtime-remove-other", "runtime-remove-switches",
+                                 "runtime-remove-leaves-references"], interface=dict(major=1, minor=11),
+                   version="v0.5.0-dev.70")
+        new = dict(capabilities=old["capabilities"] + [application.NEVER_BLOCKED],
+                   interface=dict(major=1, minor=12), version="v0.5.0-dev.71")
+        self.assertGreater(application.removal_rank(new)[:4], application.removal_rank(old)[:4])
