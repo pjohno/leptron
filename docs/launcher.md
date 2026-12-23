@@ -96,12 +96,12 @@ over a version to see its folder.
   A bundle without a signature (for example one you built yourself) only
   installs after you choose **Install anyway**; a bad signature is always
   refused.
-- **Remove**: checks the selected Runtime and shows what changes before you
-  confirm. Apps that prefer it, Steam shortcuts that start with it and the
-  choice for new apps move to the newest other Runtime of the same kind
-  (with or without Google apps). An app whose data needs the other kind
-  keeps no preference and is asked next time. Steam must be closed when
-  shortcuts move. App data is always kept.
+- **Remove**: checks the selected Runtime and shows what it affects before
+  you confirm. Apps and Steam shortcuts that use it are named and left as
+  they are: an app asks for another Runtime when it next starts, and a
+  shortcut needs another chosen. The choice for new apps moves to another
+  Runtime. App data is always kept. (With Runtimes before interface 1.11,
+  apps and shortcuts are moved first and Steam must be closed.)
 
 Restart Steam after installing or removing a Runtime, so it sees the change.
 

@@ -31,6 +31,10 @@ Leptron uses semantic versioning. Builds before the first release are
 - Remove `steam add/update/artwork --google-play`: the Play Store is a Library app now (install its
   APK and add it to Steam like any app). `steam list` points out an old "Google Play (Lepton)"
   shortcut, which Lepton 0.5 no longer starts, and `steam remove --google-play` still removes it.
+- `runtime remove` uses the installed Runtime with the newest removal rules (it took the first one
+  it found, so an older Runtime's refusals could still apply).
+- With a Runtime of interface 1.11, `runtime remove` no longer switches apps and Steam shortcuts or
+  needs Steam closed: they are named and left for you; `--switch-to R` still moves them first.
 - Launcher: start quickly with several Runtimes installed. It now uses your own cache, so Runtimes
   are not described again, and their Android images not hashed again, every time it starts.
 

@@ -434,6 +434,6 @@ class Runtimes(QWidget):
                 raise ValueError
             text = f"Runtime {self.row['version']} removed."
             switches = data.get("switches") or {}
-            if switches.get("apps") or switches.get("shortcuts") or switches.get("new_apps"):
+            if switches.get("apps") or switches.get("shortcuts"):
                 text += " Apps and Steam shortcuts that used it were switched as shown."
         self.finish(text, refresh=True)

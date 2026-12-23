@@ -1509,8 +1509,8 @@ def build_parser():
     removing = rt_commands.add_parser("remove", help="preview or remove a checked Runtime")
     removing.add_argument("runtimes", metavar="R", nargs="+")
     removing.add_argument("--switch-to", metavar="R",
-                          help="the Runtime that apps, Steam shortcuts and new apps using it move to "
-                               "(default: the newest of the same kind)")
+                          help="move apps and Steam shortcuts that use it to R first (needs Steam closed); "
+                               "otherwise they are left for you to change")
     add_transaction_options(removing, "runtime-remove")
     removing.set_defaults(handler=cmd_runtime)
     parsers[("runtime", "remove")] = removing

@@ -608,11 +608,24 @@ def dependencies(tool, desc, extra=()):
     return require_ok(runtime.call(tool, command, 1800))
 
 
+def removal_rank(desc):
+    """Newer removal rules first: 1.11 leaves apps and shortcuts to the
+    person, 1.10 reports what uses the Runtime; then the newest interface
+    and version."""
+    desc = desc or {}
+    capabilities = set(desc.get("capabilities") or [])
+    interface = desc.get("interface")
+    minor = interface.get("minor") if isinstance(interface, dict) else None
+    return ("runtime-remove-leaves-references" in capabilities, "runtime-remove-switches" in capabilities,
+            minor if isinstance(minor, int) else -1, discovery.semantic(desc.get("version")))
+
+
 def remover_for(tool, found, wanted=("runtime-remove-other",), required=True):
     """(root, description) of an installed Runtime that can remove the older
     Runtime TOOL for it (runtime-remove-other, interface 1.8), with every
     capability in WANTED; None when none has them and REQUIRED is False."""
-    for entry in found["runtimes"]:
+    # The newest capable Runtime: it has the current removal rules.
+    for entry in sorted(found["runtimes"], key=lambda e: removal_rank(e.get("describe")), reverse=True):
         desc = entry.get("describe") or {}
         if (entry["root"] != tool and entry["state"] == "ready" and not entry["duplicate"]
                 and {"runtime-remove-other", *wanted} <= set(desc.get("capabilities", []))
@@ -822,12 +835,11 @@ def remove_runtime(args):
         if not {"runtime-dependencies", "runtime-remove-registered"} <= set(desc["capabilities"]):
             helper, helper_desc = remover_for(tool, found)
             target = ["--target", tool]
-        if "runtime-remove-switches" not in helper_desc["capabilities"]:
-            # A newer Runtime (interface 1.10) reports what to switch first,
-            # so it removes an older one that apps or shortcuts still use.
-            better = remover_for(tool, found, ("runtime-remove-switches",), required=False)
-            if better:
-                (helper, helper_desc), target = better, ["--target", tool]
+        # A newer installed Runtime has the current removal rules (1.10:
+        # reports what uses it; 1.11: leaves apps and shortcuts to the person).
+        better = remover_for(tool, found, required=False)
+        if better and removal_rank(better[1])[:3] > removal_rank(helper_desc)[:3]:
+            (helper, helper_desc), target = better, ["--target", tool]
         if any(not desc.get(k) or desc[k] != row["describe"].get(k)
                for k in ("root", "tool_id", "version", "image_id", "base_id")) or desc["root"] != tool:
             raise transactions.Refusal("changed", "The selected Runtime changed. Refresh the list.")
@@ -844,7 +856,12 @@ def remove_runtime(args):
             return result
 
         result = preview()
-        switches = removal_switches(tool, desc, found, getattr(args, "switch_to", None))
+        switch_to = getattr(args, "switch_to", None)
+        switches = removal_switches(tool, desc, found, switch_to)
+        if not switch_to and "runtime-remove-leaves-references" in helper_desc["capabilities"]:
+            # The person may remove a Runtime and choose another for its apps
+            # and shortcuts later: only --switch-to moves them now.
+            switches = dict(switches, apps=[], shortcuts=[])
         plan = dict(result["plan"], blockers=covered(result["plan"], switches), switches=switches)
         digest = transactions.plan_digest([result["digest"], switches])
         if not apply:

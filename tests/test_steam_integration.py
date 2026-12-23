@@ -236,6 +236,71 @@ class SteamIntegration(SteamHome):
         self.assertEqual(settings.new_apps_runtime()["path"], kept["root"])
         self.assertEqual(sum("--yes" in args for args in calls), 1)
 
+    def test_removal_leaves_apps_and_shortcuts_unless_asked_to_switch(self):
+        # Interface 1.11: the person may remove a Runtime that apps and
+        # shortcuts use; they are named, Steam may run, nothing is switched.
+        from leptron import settings, steam_shortcuts as shortcuts
+        from steam_home import runtime_entry
+        self.runtimes.append(runtime_entry("0.5.0-dev.42"))
+        for entry in self.runtimes:
+            entry.update(duplicate=False, path=entry["root"], registration=None)
+            entry["describe"].update(root=entry["root"], image_id="i" + entry["tool_id"], base_id="b" * 64,
+                                     capabilities=entry["describe"]["capabilities"]
+                                     + ["runtime-dependencies", "runtime-remove-registered",
+                                        "runtime-remove-switches", "runtime-remove-leaves-references"])
+        gone, kept = self.runtimes[0], self.runtimes[2]
+        self.prefer("0.5.0-dev.41")
+        appid = self.add_old_shortcut(gone["tool_id"])
+        calls = []
+
+        def call(tool, args, timeout):
+            args = [str(arg) for arg in args]
+            calls.append(args)
+            plan = {"runtime": gone["root"], "tool_id": gone["tool_id"], "version": gone["version"],
+                    "registration": None, "allocated_bytes": 1 << 30, "preserve_bases": [], "blockers": [],
+                    "warnings": ["Steam shortcuts that use this Runtime will not start until another is chosen "
+                                 "for them: Example Game."],
+                    "assignments": [{"library": str(self.root), "package": "com.example.game"}],
+                    "steam_selections": [{"appid": appid, "name": "Example Game"}]}
+            if "--yes" in args:
+                return {"status": "ok", "result": {"state": "removed", "path": gone["root"], "digest": "c" * 64}}
+            return {"status": "ok", "result": {"state": "planned", "digest": "c" * 64, "plan": plan}}
+
+        ok = lambda tool, *a, **k: {"status": "ok", "result": next(
+            e["describe"] for e in self.runtimes if e["root"] == str(tool))}
+        with mock.patch("leptron.runtime.call", call), mock.patch("leptron.runtime.describe", ok), \
+                mock.patch("leptron.runtime.verify", ok), mock.patch("leptron.discovery.trust_problem",
+                                                                       lambda path: None), \
+                mock.patch("leptron.application.profile_google_apps", lambda *a, **k: None):
+            code, out, err = self.main("--json", "runtime", "remove", gone["root"], "--dry-run")
+            self.assertEqual(code, 0, out + err)
+            preview = json.loads(out)
+            self.assertEqual(preview["plan"]["blockers"], [])
+            self.assertEqual((preview["plan"]["switches"]["apps"], preview["plan"]["switches"]["shortcuts"]), ([], []))
+            self.assertIn("Note: Steam shortcuts that use this Runtime will not start until another is chosen for "
+                          "them: Example Game.", preview["summary"])
+            self.steam_running()
+            code, out, err = self.main("--json", "runtime", "remove", gone["root"], "--yes", "--expect",
+                                       preview["digest"])
+            self.assertEqual(code, 0, out + err)
+        self.assertEqual(shortcuts.assignments(self.steam), {appid: gone["tool_id"]})
+        self.assertEqual(json.loads((self.directory / "config.json").read_text())["preferred_runtime"]["tool_id"],
+                         gone["tool_id"])
+        self.assertEqual(sum("--yes" in args for args in calls), 1)
+
+    def test_the_newest_capable_runtime_removes_another(self):
+        from leptron import application
+        found = {"runtimes": [
+            {"root": f"/r/{name}", "state": "ready", "duplicate": False,
+             "describe": {"version": version, "interface": {"major": 1, "minor": minor},
+                          "capabilities": ["runtime-remove-other"]}}
+            for name, version, minor in (("a", "v0.5.0-dev.66", 10), ("b", "v0.5.0-dev.67", 10),
+                                         ("c", "v0.5.0-dev.64", 9), ("d", "v0.5.0-dev.68", 11))]}
+        with mock.patch("leptron.discovery.trust_problem", lambda path: None):
+            self.assertEqual(application.remover_for("/r/x", found)[0], "/r/d")
+            found["runtimes"].pop()
+            self.assertEqual(application.remover_for("/r/x", found)[0], "/r/b")
+
     def test_a_runtime_with_removal_switches_removes_an_older_one(self):
         # Interface 1.10: a Runtime that reports what to switch removes an
         # older one for it, even one that could remove itself.
