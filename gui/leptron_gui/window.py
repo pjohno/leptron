@@ -3,7 +3,7 @@
 """Leptron management and runtime inventory."""
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTemporaryDir, QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QHBoxLayout, QListWidget, QMainWindow, QProgressBar, QPushButton,
@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from .applications import Applications
-from .client import Query, seed
+from .client import Query
 from .launcher import InstallPage
 from .library import LibrarySetup
 from .management import Management, label
@@ -46,8 +46,6 @@ class Window(QMainWindow):
         theme = "dark" if self.palette().window().color().lightness() < 128 else "light"
         icon = QIcon(str(artwork / f"leptron-icon-{theme}.svg"))
         self.setWindowIcon(icon)
-        self.cache = QTemporaryDir()
-        seed(self.cache)
         body = QWidget()
         self.setCentralWidget(body)
         layout = QHBoxLayout(body)
@@ -87,10 +85,10 @@ class Window(QMainWindow):
         self.refresh.setShortcut(QKeySequence(QKeySequence.StandardKey.Refresh))
         self.refresh.clicked.connect(lambda: self.reload())
         right.addWidget(self.refresh, alignment=Qt.AlignmentFlag.AlignRight)
-        self.queries = [Query(cli, kind, self, cache=self.cache)
+        self.queries = [Query(cli, kind, self)
                         for kind in ("version", "runtimes", "apps", "profiles", "library")]
         for kind in ("menu", "steam"):
-            query = Query(cli, kind, self, cache=self.cache)
+            query = Query(cli, kind, self)
             query.completed.connect(lambda data, error, key=kind: self.show_shortcuts(key, data, error))
             self.queries.append(query)
         self.waiting = []

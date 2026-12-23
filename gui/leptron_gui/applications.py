@@ -37,7 +37,7 @@ class Media(QCheckBox):
         self.setAccessibleName("Share media folders")
         self.setToolTip("The app sees these folders in Android's own Music, Pictures and Movies folders, "
                         "and cannot change them. Takes effect the next time the app starts.")
-        self.job = Query(cli, "app-config", self, cache=page.host.cache)
+        self.job = Query(cli, "app-config", self)
         self.job.completed.connect(self.saved)
         self.clicked.connect(self.change)
 
@@ -78,7 +78,7 @@ class Applications(QWidget):
     def __init__(self, host, cli):
         super().__init__()
         self.host = host
-        self.job = Query(cli, "app-install", self, cache=host.cache)
+        self.job = Query(cli, "app-install", self)
         self.job.completed.connect(self.received)
         self.phase = None
         self.args = []

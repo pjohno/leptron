@@ -38,9 +38,9 @@ class Management(QWidget):
     def __init__(self, window, cli, icon):
         super().__init__()
         self.host = window
-        self.job = Query(cli, "status", self, cache=window.cache)
+        self.job = Query(cli, "status", self)
         self.job.completed.connect(self.received)
-        self.installer = Installer(self, window.cache)
+        self.installer = Installer(self)
         self.installer.completed.connect(self.matched)
         self.info = self.target = self.phase = None
         self.locked = self.uncertain = False
@@ -417,9 +417,6 @@ class Management(QWidget):
         QTimer.singleShot(RESTART_DELAY, lambda: None if self.host.closing else self.relaunch())
 
     def relaunch(self):
-        for job in self.host.jobs:
-            job.cache.remove()
-        self.host.cache.remove()
         try:
             os.execv(sys.executable, [sys.executable, *(sys.orig_argv[1:] if PACKAGED else sys.argv)])
         except OSError as exc:

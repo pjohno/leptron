@@ -150,9 +150,8 @@ class Installer(QObject):
     """Run the carried installer once. Confirmed changes are never killed or timed out."""
     completed = Signal(object, str)
 
-    def __init__(self, parent, cache):
+    def __init__(self, parent):
         super().__init__(parent)
-        self.cache = cache
         self.busy = False
         self.release = None
         self.process = QProcess(self)
@@ -229,7 +228,7 @@ class InstallPage(QWidget):
         super().__init__()
         from .management import label
         self.host, self.release = host, release
-        self.job = Installer(self, host.cache)
+        self.job = Installer(self)
         self.job.completed.connect(self.received)
         self.phase = None
         self.detail = ""

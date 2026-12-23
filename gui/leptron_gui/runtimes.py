@@ -107,7 +107,7 @@ class Runtimes(QWidget):
     def __init__(self, host, cli):
         super().__init__()
         self.host = host
-        self.job = Query(cli, "runtime-available", self, cache=host.cache)
+        self.job = Query(cli, "runtime-available", self)
         self.job.completed.connect(self.received)
         self.phase = None
         self.uncertain = False

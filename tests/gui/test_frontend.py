@@ -88,7 +88,7 @@ class Frontend(unittest.TestCase):
                                                              message="<b>Not usable</b>")])
         self.script(f"""
 assert sys.stdin.read() == ""
-assert os.path.isabs(os.environ["XDG_CACHE_HOME"])
+assert "XDG_CACHE_HOME" not in os.environ, "the person's own cache is used"
 if sys.argv[1:] == ["version", "--json"]:
     print(json.dumps(dict(status="ok", product="leptron", version="dev")))
 else:
@@ -269,24 +269,32 @@ else:
         os.environ["HOME"] = home.name
         return Path(home.name)
 
-    def test_startup_shares_one_private_cache(self):
-        person = Path(self.home.name) / ".cache/leptron/runtimes.json"
-        person.parent.mkdir(parents=True, exist_ok=True)
-        person.write_text('{"schema": 1, "runtimes": {}}')
-        self.addCleanup(person.unlink)
-        w = self.window(ROOT / "bin/leptron")
-        # Seeded from the person's cache, which the window never writes.
-        self.assertEqual((Path(w.cache.path()) / "leptron/runtimes.json").read_text(), person.read_text())
+    def test_startup_uses_the_persons_own_caches(self):
+        # Runtime descriptions and identities are kept between starts, so
+        # Runtimes are not described or hashed again each time.
+        cache = Path(self.home.name) / "person-cache"
+        self.addCleanup(os.environ.pop, "XDG_CACHE_HOME", None)
+        os.environ["XDG_CACHE_HOME"] = str(cache)
+        seen = Path(self.home.name) / "cache-seen"
+        self.addCleanup(seen.unlink, missing_ok=True)
+        self.script(f"""
+with open({str(seen)!r}, "a") as log:
+    log.write(os.environ.get("XDG_CACHE_HOME", "-") + "\\n")
+if sys.argv[1:] == ["version", "--json"]:
+    print(json.dumps(dict(status="ok", product="leptron", version="dev")))
+else:
+    print(json.dumps(dict(status="ok", steam={{"state": "absent"}}, notes=[], runtimes=[])))
+""")
+        w = self.window()
+        self.assertFalse(hasattr(w, "cache"))
         self.assertEqual(w.home.currentWidget(), w.loading)
         self.assertFalse(w.refresh.isEnabled())
-        paths = {job.cache.path() for job in w.jobs}
-        self.assertEqual(paths, {w.cache.path()})
-        self.assertFalse(Path(w.cache.path()).is_relative_to(self.home.name))
         wait_until(w.refresh.isEnabled)
         self.assertNotEqual(w.home.currentWidget(), w.loading)
         w.refresh.click()
         self.assertNotEqual(w.home.currentWidget(), w.loading)
         wait_until(w.refresh.isEnabled)
+        self.assertEqual(set(seen.read_text().split()), {str(cache)})
 
     def test_first_run_library_create_and_refusal(self):
         home = self.private_home()

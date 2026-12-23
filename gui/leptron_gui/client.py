@@ -2,11 +2,9 @@
 # Copyright (c) 2026 The Leptron contributors
 """Asynchronous JSON adapter for the independent native CLI."""
 import json
-import os
 import re
-from pathlib import Path
 
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTemporaryDir, QTimer, Signal
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer, Signal
 
 COMMANDS = {"menu": ["menu", "list", "--json"], "steam": ["steam", "list", "--json"],
             "profiles": ["profile", "list", "--details", "--json"],
@@ -101,32 +99,12 @@ def decode(query, output, code, digest=None):
     return reply
 
 
-def seed(cache):
-    """Start the window's private cache from the person's Runtime descriptions.
-    Leptron checks each one against the Runtime's files before using it, and
-    the window never writes the person's own cache."""
-    base = os.environ.get("XDG_CACHE_HOME", "")
-    source = (Path(base) if os.path.isabs(base) else Path.home() / ".cache") / "leptron/runtimes.json"
-    try:
-        with open(source, "rb") as handle:
-            data = handle.read(LIMIT * 4 + 1)
-        if len(data) > LIMIT * 4:
-            return
-        folder = Path(cache.path()) / "leptron"
-        folder.mkdir(mode=0o700, exist_ok=True)
-        (folder / "runtimes.json").write_bytes(data)
-    except OSError:
-        pass   # without it, Runtimes are described once more
-
-
 class Query(QObject):
     completed = Signal(object, str)
 
-    def __init__(self, cli, query, parent=None, timeout=120000, cache=None):
+    def __init__(self, cli, query, parent=None, timeout=120000):
         super().__init__(parent)
         self.cli, self.query = cli, query
-        # One window shares a private cache, so Runtimes are described once, not per request.
-        self.cache = QTemporaryDir() if cache is None else cache
         self.process = QProcess(self)
         self.process.setStandardInputFile(QProcess.nullDevice())
         self.process.setStandardErrorFile(QProcess.nullDevice())
@@ -159,13 +137,9 @@ class Query(QObject):
         else:
             args = COMMANDS[self.query] + self.extra
         self.digest = digest
-        if not self.cache.isValid():
-            self.completed.emit(None, "Cannot create a temporary discovery cache.")
-            return
-        # The CLI normally persists runtime descriptions. Keep those writes local.
+        # The person's own caches: Leptron's Runtime descriptions and each
+        # Runtime's identity, so Runtimes are not described or hashed again.
         env = QProcessEnvironment.systemEnvironment()
-        if self.query != "runtime-install":
-            env.insert("XDG_CACHE_HOME", self.cache.path())
         env.insert("PYTHONDONTWRITEBYTECODE", "1")
         self.process.setProcessEnvironment(env)
         self.output = bytearray()

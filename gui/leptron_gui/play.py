@@ -17,7 +17,7 @@ class Play(QWidget):
     def __init__(self, page, cli):
         super().__init__()
         self.page = page
-        self.sessions = Query(cli, "app-session", self, cache=page.host.cache)
+        self.sessions = Query(cli, "app-session", self)
         self.sessions.completed.connect(self.observed)
         self.active = {}
         self.scanned = None
@@ -26,17 +26,17 @@ class Play(QWidget):
         self.watch = QTimer(self, interval=3000)
         self.watch.timeout.connect(self.scan)
         self.watch.start()
-        self.lookup = Query(cli, "app-runtime", self, cache=page.host.cache)
+        self.lookup = Query(cli, "app-runtime", self)
         self.lookup.completed.connect(self.populate)
         # A Runtime chosen here is saved at once as the app's preference.
-        self.saver = Query(cli, "app-runtime-use", self, cache=page.host.cache)
+        self.saver = Query(cli, "app-runtime-use", self)
         self.saver.completed.connect(self.saved)
         self.preferred_root = None
         self.saving = None
         # During a sign-in: the profile's Google device ID, for Google's
         # uncertified-device registration, once Android has made one.
         self.signing = None
-        self.device = Query(cli, "app-google-id", self, cache=page.host.cache)
+        self.device = Query(cli, "app-google-id", self)
         self.device.completed.connect(self.device_id)
         self.device_timer = QTimer(self, interval=5000)
         self.device_timer.timeout.connect(self.ask_device_id)

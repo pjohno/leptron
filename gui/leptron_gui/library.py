@@ -68,7 +68,7 @@ class LibrarySetup(QWidget):
     def __init__(self, host, cli):
         super().__init__()
         self.host = host
-        self.job = Query(cli, "app-library", self, cache=host.cache)
+        self.job = Query(cli, "app-library", self)
         self.job.completed.connect(self.received)
         self.phase = None
         self.ready = False
