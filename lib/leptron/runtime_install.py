@@ -203,8 +203,22 @@ def checked_plan(plan, status, verified):
     return transactions.plan_digest({key: value for key, value in plan.items() if key != "download"})
 
 
+def older_runtime(status, entry):
+    """A Runtime from before the management interface (Lepton v0.4.4), whose
+    installer reported "interface": null and which discovery lists as older:
+    Steam games use it; Library apps need a Runtime with the interface."""
+    return (isinstance(status, dict) and "interface" in status and status["interface"] is None
+            and bool(entry) and entry["state"] == "older" and not entry["duplicate"])
+
+
 def checked_result(plan, status, entry, check):
-    if (status.get("checked_only") is not False or status.get("replaces") is not None
+    if older_runtime(status, entry):
+        if (status.get("checked_only") is not False or status.get("replaces") is not None
+                or any(status.get(k) != plan[k] for k in
+                       ("root", "registration", "layout", "bundle_id", "tool_id", "image_id", "base_id"))
+                or entry["place"] != plan["layout"] or entry["root"] != plan["root"] or check is not None):
+            return False
+    elif (status.get("checked_only") is not False or status.get("replaces") is not None
             or any(status.get(k) != plan[k] for k in
                    ("root", "registration", "layout", "bundle_id", "tool_id", "image_id", "base_id"))
             or not entry or entry["state"] != "ready" or entry["duplicate"]
@@ -325,13 +339,15 @@ def _apply(installer, plan, reinstall, checked):
     if checked and (root != plan["root"] or Path(root).resolve() != Path(root)
                     or discovery.trust_problem(Path(root))):
         raise Stop("error", "destination", "Unexpected or untrusted installation destination.")
-    check = runtime.verify(root, timeout=runtime.VERIFY_TIMEOUT) if root else None
     after = discovery.discover()
     entry = next((e for e in after["runtimes"] if e["root"] == os.path.realpath(root or "")), None)
+    # An older Runtime (v0.4.4) has no management interface to verify with.
+    older = older_runtime(status, entry)
+    check = runtime.verify(root, timeout=runtime.VERIFY_TIMEOUT) if root and not older else None
     if checked and not checked_result(plan, status, entry, check):
         raise Stop("error", "verification", "Could not verify the installed Runtime and its registration.")
     return {"status": "ok", "source": "leptron", "dry_run": False, "plan": plan, "installed": status,
-            "runtime": entry, "check": {"status": check["status"], "reason": check["reason"],
+            "runtime": entry, "older": older, "check": {"status": check["status"], "reason": check["reason"],
                                         "message": check["message"]} if check else None}
 
 

@@ -90,7 +90,13 @@ if replace:
     settings = open(old).read() if os.path.exists(old) else None
     shutil.rmtree(root)
 os.makedirs(root)
-shutil.copy2(os.environ["FAKE_RUNTIME"], os.path.join(root, "lepton-runtime"))
+if identity.get("older"):
+    # Lepton v0.4.4: no management interface, only Steam's manifest.
+    status["interface"] = None
+    with open(os.path.join(root, "toolmanifest.vdf"), "w") as out:
+        out.write('"manifest" { "commandline" "/lepton-x86_64-entry %verb%" }\n')
+else:
+    shutil.copy2(os.environ["FAKE_RUNTIME"], os.path.join(root, "lepton-runtime"))
 describe = dict(identity["describe"], root=root)
 with open(os.path.join(root, "behaviour.json"), "w") as out:
     json.dump({"describe": {"json": describe}, "verify": {"json": identity["verify"]}}, out)
@@ -250,6 +256,21 @@ class Installs(HomeTestCase):
         data = self.run_json("runtime", "install", archive, "--accept-unsigned", check=3)
         self.assertEqual(data["reason"], "already-installed")
         self.assertEqual(inventory(self.home), before)
+
+    def test_an_older_runtime_bundle_installs_and_is_listed_as_older(self):
+        # Lepton v0.4.4's installer speaks --runtime-only but has no
+        # management interface: installed, not verified, shown as older.
+        identity = dict(self.identity("v0.4.4"), older=True)
+        archive = self.bundle(self.work / "b", identity)
+        data = self.run_json("runtime", "install", archive, "--accept-unsigned")
+        self.assertIs(data["older"], True)
+        self.assertIsNone(data["check"])
+        self.assertEqual(data["runtime"]["state"], "older")
+        self.assertEqual(data["runtime"]["root"], str(self.standalone / "lepton_x86_64_v0_4_4"))
+        from leptron import cli
+        self.assertIn("older Lepton Runtime: Steam games can use it", cli.installed_text(data))
+        again = self.run_json("runtime", "install", archive, "--accept-unsigned", check=3)
+        self.assertEqual(again["reason"], "already-installed")
 
     def test_steam_is_the_default_when_found_and_its_folder_is_passed_on(self):
         steam = self.make_steam()

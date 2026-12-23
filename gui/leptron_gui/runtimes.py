@@ -267,6 +267,9 @@ class Runtimes(QWidget):
         check = data.get("check")
         if check and check.get("status") != "ok":
             text += " Its check did not pass: " + str(check.get("message") or check.get("reason"))
+        if data.get("older"):
+            text += (" It is an older runtime: Steam games can use it, but Library apps need runtime 0.5.0 "
+                     "or later.")
         if self.args[2] == "--steam":
             text += " Restart Steam to refresh its compatibility tools."
         self.finish(text, refresh=True)
@@ -423,10 +426,13 @@ class Runtimes(QWidget):
             raise ValueError
         if self.args[0] == "install":
             if (data["operation"] != "install" or data["state"] != "installed"
-                    or data["plan"] != self.plan or data["check"]["status"] != "ok"
+                    or data["plan"] != self.plan
+                    or (data["check"] is not None or not data.get("older")) and data["check"]["status"] != "ok"
                     or data["installed"]["root"] != self.plan["root"]):
                 raise ValueError
             text = f"Runtime {self.args[1]} installed."
+            if data.get("older"):
+                text += " It is an older runtime: Steam games can use it, but Library apps need runtime 0.5.0 or later."
             if self.plan["registration"]:
                 text += " Restart Steam to refresh its compatibility tools."
         else:

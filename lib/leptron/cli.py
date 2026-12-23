@@ -563,6 +563,9 @@ def installed_text(result, beside=None):
         runtime_install.place_text(status.get("layout")))]
     lines.append("  Folder: {}".format(status.get("root")))
     check = result.get("check")
+    if result.get("older"):
+        lines.append("It is an older Lepton Runtime: Steam games can use it, but Library apps need Lepton "
+                     "Runtime 0.5.0 or later.")
     if check:
         lines.append("  Check:  {}".format("complete and unchanged" if check["status"] == "ok" else
                                            "{} ({})".format(check["message"], check["reason"])))
