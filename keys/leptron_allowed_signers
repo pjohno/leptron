@@ -1,2 +1,6 @@
-# Dedicated Leptron trust bootstrap. No production key has been configured.
+# The Leptron release signing key: the Lepton release key, used in Leptron's own
+# "leptron-release" namespace, so a Lepton Runtime signature never passes as a
+# Leptron one. The same public key is in Lepton's
+# compat_tool/release-keys/allowed_signers. Never put a private key here.
 # One line per trusted release key: leptron-release ssh-ed25519 PUBLIC_KEY_BASE64
+leptron-release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIF2amudmzGr0yA3WJkFeT3LLGwnl7lIK4+2h7vc0e9wA

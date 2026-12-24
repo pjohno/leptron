@@ -29,10 +29,20 @@ install its matching CLI on first run, through this same installer: see
 [Leptron Launcher](#leptron-launcher).
 
 Only run a trusted installer. The embedded archive checksum cannot authenticate
-the installer itself. There is no production Leptron release key configured yet.
-The Lepton Runtime release key is separate. For an initial signed distribution,
-obtain the Leptron signer file independently through a trusted channel.
-Verify the signature and the checksums of the files you use before installation.
+the installer itself, so verify the signature and the checksums of the files you
+use before installing for the first time. Leptron releases are signed with the
+Lepton release key, in Leptron's own `leptron-release` namespace: a Lepton
+Runtime signature never passes as a Leptron one, nor the reverse. Its public key
+is also in Lepton's `compat_tool/release-keys/allowed_signers`. In the folder
+holding the downloaded files:
+
+```sh
+printf 'leptron-release namespaces="leptron-release" ssh-ed25519 %s\n' \
+    AAAAC3NzaC1lZDI1NTE5AAAAIF2amudmzGr0yA3WJkFeT3LLGwnl7lIK4+2h7vc0e9wA > leptron_allowed_signers
+ssh-keygen -Y verify -f leptron_allowed_signers -I leptron-release -n leptron-release \
+    -s leptron-VERSION.tar.gz.sha256.sig < leptron-VERSION.tar.gz.sha256
+sha256sum --ignore-missing -c leptron-VERSION.tar.gz.sha256
+```
 
 ## Install or upgrade
 
@@ -213,11 +223,12 @@ notices, the source list and the release names agree.
 Day-to-day development builds need no `--sources`; such builds are internal
 only (see the start of this file).
 
-## Release signing and trust (development)
+## Release signing and trust
 
 The builder accepts `--signing-key PATH` for an external OpenSSH Ed25519
 key. It verifies the detached manifest signature against the trusted source
 tree's `keys/leptron_allowed_signers` before writing the distribution.
+Releases are signed with the Lepton release key, the one entry in that file.
 Use only disposable keys in an isolated copy for development. Never put
 private keys in the tree. The key file takes one
 `leptron-release ssh-ed25519 PUBLIC_KEY_BASE64` entry per line.
@@ -233,7 +244,7 @@ Then use `sh leptron-VERSION.install.sh --bootstrap-trust` with the archive,
 checksum file and signature beside it. If replacing an existing same-version development build,
 also specify `--reinstall`. The installer embeds the public keys from the
 build source. This opt-in commits the initial policy only after successful
-activation. No production keys are configured in this checkout.
+activation. From 0.1.0 the embedded key is the Lepton release key.
 
 After enrolment, ordinary upgrades and reinstallations always require the
 signed archive and script under the established policy. An ordinary uninstall
@@ -259,8 +270,8 @@ selection and APK inspection. An existing `apksigner` on PATH is optional
 for host signature verification. SteamOS uses the same x86_64 Linux
 artifact. The static reader avoids depending on the build host's libc.
 Use an account-owned install and a Linux filesystem that supports ownership
-and hard links for the Library. This build has been exercised on Linux
-without Steam. An on-device SteamOS test remains separate.
+and hard links for the Library. It has been tested on Linux without Steam
+and on a Steam Deck with SteamOS.
 
 ## Leptron Launcher
 
