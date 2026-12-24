@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 
@@ -812,6 +813,90 @@ def removal_summary(row, plan):
     return lines
 
 
+# An older Runtime (Lepton v0.4.x, no management interface) is removed by
+# its own removal tool, the one its installer and "Manage Installs" use.
+# Leptron only previews, confirms and runs it; it never edits the Runtime.
+OLDER_REMOVER = "compat_tool/tools/lepton-manage-installs"
+OLDER_TIMEOUT = 900
+
+
+def older_remover(root):
+    """The Runtime's own removal tool, if it and every folder down to it
+    (no links) are the person's alone; Leptron runs nothing else."""
+    tool = Path(root) / OLDER_REMOVER
+    paths = [Path(root), tool.parent.parent, tool.parent, tool]
+    try:
+        infos = [path.lstat() for path in paths]
+    except OSError:
+        infos = None
+    if (not infos or not all(stat.S_ISDIR(info.st_mode) for info in infos[:-1])
+            or not stat.S_ISREG(infos[-1].st_mode)
+            or any(info.st_uid != os.getuid() or info.st_mode & 0o022 for info in infos)):
+        raise transactions.Refusal("older-remover", "This older Lepton Runtime has no removal tool Leptron can "
+                                   "use. Remove its folder yourself: {}".format(root))
+    return tool
+
+
+def run_older_remover(tool, root, execute):
+    """(exit code, stdout lines, stderr lines) of the Runtime's own
+    'lepton-manage-installs --remove ROOT [--execute]'. -E -s keep the
+    person's Python settings out; the tool imports its own folder's modules."""
+    command = [sys.executable, "-E", "-s", str(tool), "--remove", root] + (["--execute"] if execute else [])
+    try:
+        done = subprocess.run(command, cwd="/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, universal_newlines=True, timeout=OLDER_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        raise RuntimeFailure(runtime.outcome(root, "error", "outcome-unknown", "The older Runtime's removal tool "
+                             "did not finish in time. Check the installation before retrying.")) from None
+    except OSError as exc:
+        raise transactions.Refusal("older-remover", "The older Runtime's removal tool could not be started: "
+                                   "{}".format(exc)) from None
+    lines = lambda text: [line.strip() for line in (text or "").splitlines() if line.strip()]
+    return done.returncode, lines(done.stdout), lines(done.stderr)
+
+
+def older_plan(row):
+    root = row["root"]
+    tool = older_remover(root)
+    code, out, err = run_older_remover(tool, root, False)
+    # "Would remove: NAME - DIR" (+ " (note)"): exactly this Runtime's folder.
+    planned = [line for line in out if line.startswith("Would remove: ")
+               and (line.endswith(" - " + root) or (" - " + root + " (") in line)]
+    blockers = []
+    if code or len(planned) != 1:
+        blockers.append((err or out or ["It did not say what it would remove."])[-1].replace("ERROR: ", ""))
+    notes = [line.replace("WARNING: ", "") for line in out if not line.startswith(("Would remove: ", "Nothing was"))]
+    plan = {"runtime": root, "tool_id": row["tool_id"], "version": row["version"],
+            "registration": row.get("registration"), "blockers": blockers, "warnings": notes,
+            "older": True, "remover": str(tool), "removes": planned}
+    summary = ["Remove older Lepton Runtime {}.".format(str(row.get("version") or row["tool_id"]).lstrip("v")),
+               "Its own removal tool removes it, as its Manage Installs does: " +
+               (planned[0][len("Would remove: "):] if planned else root)]
+    summary += ["Note: " + note for note in notes]
+    return plan, summary
+
+
+def remove_older_runtime(args, row):
+    plan, summary = older_plan(row)
+    digest = transactions.plan_digest(plan)
+    apply = args.yes and not args.dry_run
+    if not apply:
+        return dict(status="ok", state="planned", plan=plan, digest=digest, summary=summary)
+    if args.expect != digest:
+        raise transactions.Refusal("changed", "The removal plan changed. Review it again.")
+    if plan["blockers"]:
+        raise transactions.Refusal("runtime-dependencies", "Cannot remove this Runtime. " + plan["blockers"][0])
+    code, out, err = run_older_remover(Path(plan["remover"]), plan["runtime"], True)
+    if code or os.path.lexists(plan["runtime"]):
+        raise RuntimeFailure(runtime.outcome(plan["runtime"], "error", "outcome-unknown",
+                             ((err or out or [""])[-1].replace("ERROR: ", "") + " Check the installation before "
+                              "retrying.").strip()))
+    return dict(status="ok", state="removed", path=plan["runtime"], digest=digest,
+                summary=["Removed older Lepton Runtime {}.".format(
+                    str(row.get("version") or row["tool_id"]).lstrip("v"))] + [line for line in out + err
+                                                                               if not line.startswith("Removed: ")])
+
+
 def remove_runtime(args):
     # Removing several at once needs a joint dependency calculation. A
     # per-installation preview can safely authorise one removal at a time.
@@ -825,6 +910,9 @@ def remove_runtime(args):
         row, problem = discovery.choose(wanted, found)
         if problem:
             raise transactions.Refusal(problem["reason"], problem["message"])
+    if (row and row["state"] == "older" and not row["duplicate"] and row["root"]
+            and row["place"] in ("standalone", "steam", "external")):
+        return remove_older_runtime(args, row)
     if (not row or row["state"] != "ready" or row["duplicate"]
             or row["place"] not in ("standalone", "steam") or row["root"] != row["path"]):
         raise transactions.Refusal("runtime-removal-scope",

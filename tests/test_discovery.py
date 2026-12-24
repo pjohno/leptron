@@ -446,3 +446,68 @@ class Places(Umask):
         self.assertEqual(data["actions"][0]["command"], "leptron runtime list --all")
         code, out, err = self.leptron("runtime", "info", "9.9.9")
         self.assertIn("No Lepton Runtime called '9.9.9' was found.", err)
+
+    # ------------------------------------------------- older removal
+
+    OLDER_REMOVER = (
+        "import shutil, sys\n"
+        "args = sys.argv[1:]\n"
+        "root = args[args.index('--remove') + 1]\n"
+        "open(root + '.calls', 'a').write(' '.join(args) + '\\n')\n"
+        "if open(root + '/mode').read().strip() == 'refuse':\n"
+        "    print('ERROR: The Runtime is in use; close it first.', file=sys.stderr)\n"
+        "    sys.exit(1)\n"
+        "if '--execute' not in args:\n"
+        "    print('Would remove: Lepton 0.4.3 - ' + root + ' (steam-compat)')\n"
+        "    print('WARNING: Steam keeps listing it until it restarts.')\n"
+        "    print('Nothing was changed; add --execute to remove.')\n"
+        "    sys.exit(0)\n"
+        "shutil.rmtree(root)\n"
+        "print('Removed: Lepton 0.4.3')\n")
+
+    def make_removable_older(self, mode="ok"):
+        self.make_steam()
+        older = self.make_older(self.tools / "lepton_x86_64_v0_4_3")
+        self.register("lepton_x86_64_v0_4_3", ".", folder=older)
+        tool = older / "compat_tool/tools/lepton-manage-installs"
+        tool.parent.mkdir(parents=True)
+        tool.write_text(self.OLDER_REMOVER)
+        (older / "mode").write_text(mode)
+        return older
+
+    def test_an_older_runtime_is_removed_by_its_own_removal_tool(self):
+        older = self.make_removable_older()
+        preview = self.leptron_json("runtime", "remove", str(older), "--dry-run", "--json")
+        self.assertEqual(preview["state"], "planned")
+        plan = preview["plan"]
+        self.assertTrue(plan["older"])
+        self.assertEqual((plan["runtime"], plan["blockers"], plan["version"]), (str(older), [], "v0.4.3"))
+        self.assertEqual(plan["warnings"], ["Steam keeps listing it until it restarts."])
+        self.assertIn("as its Manage Installs does: Lepton 0.4.3 - {} (steam-compat)".format(older),
+                      "\n".join(preview["summary"]))
+        self.assertTrue(older.is_dir())
+        stale = self.leptron_json("runtime", "remove", str(older), "--yes", "--expect", "0" * 64, "--json", check=3)
+        self.assertEqual(stale["reason"], "changed")
+        self.assertTrue(older.is_dir())
+        done = self.leptron_json("runtime", "remove", str(older), "--yes", "--expect", preview["digest"], "--json")
+        self.assertEqual((done["state"], done["path"]), ("removed", str(older)))
+        self.assertFalse(os.path.lexists(str(older)))
+        self.assertEqual(Path(str(older) + ".calls").read_text().splitlines()[-1],
+                         "--remove {} --execute".format(older))
+        self.assertEqual(self.found()["runtimes"], [])
+
+    def test_an_older_runtimes_refusal_is_shown_and_nothing_is_removed(self):
+        older = self.make_removable_older("refuse")
+        preview = self.leptron_json("runtime", "remove", str(older), "--dry-run", "--json")
+        self.assertEqual(preview["plan"]["blockers"], ["The Runtime is in use; close it first."])
+        refused = self.leptron_json("runtime", "remove", str(older), "--yes", "--expect", preview["digest"],
+                                    "--json", check=3)
+        self.assertIn("in use", refused["message"])
+        self.assertTrue(older.is_dir())
+
+    def test_an_older_runtime_without_a_trusted_removal_tool_names_its_folder(self):
+        older = self.make_removable_older()
+        os.chmod(str(older / "compat_tool/tools/lepton-manage-installs"), 0o666)
+        refused = self.leptron_json("runtime", "remove", str(older), "--dry-run", "--json", check=3)
+        self.assertIn("Remove its folder yourself: {}".format(older), refused["message"])
+        self.assertTrue(older.is_dir())

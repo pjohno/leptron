@@ -88,10 +88,16 @@ class SelfContained(unittest.TestCase):
     def test_code_names_nothing_of_the_parent_checkout(self):
         # Shipped code only: tests may build fake Lepton Runtimes.
         pattern = re.compile(r"\bcompat_tool\b|liblepton|lepton_[a-z_]+\.py|android_(library|profiles)|\.\./\.\.")
+        # The one exception names a file inside an installed v0.4.x Runtime
+        # (a released, fixed layout), not this checkout: its removal tool.
+        exempt = {(ROOT / "lib/leptron/application.py",
+                   'OLDER_REMOVER = "compat_tool/tools/lepton-manage-installs"')}
         for path in code_files():
             if path.relative_to(ROOT).parts[0] not in ("bin", "lib", "scripts"):
                 continue
             for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if (path, line) in exempt:
+                    continue
                 self.assertIsNone(pattern.search(line), "{}:{}: {}".format(path.relative_to(ROOT), number, line))
 
     def test_variable_namespaces(self):

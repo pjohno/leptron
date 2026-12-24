@@ -277,7 +277,9 @@ class Runtimes(QWidget):
     def remove(self, row):
         if self.phase or self.uncertain or not self.host.refresh.isEnabled():
             return
-        if not (removable(row) or any(other is not row and removable(other, "runtime-remove-other")
+        # An older runtime (v0.4.x) is removed by its own removal tool.
+        if row.get("state") != "older" and not (
+                removable(row) or any(other is not row and removable(other, "runtime-remove-other")
                                       for other in self.rows)):
             self.report("This runtime is too old to remove itself. Install a newer runtime, which can remove it; "
                         "until then it stays installed.")
@@ -439,6 +441,8 @@ class Runtimes(QWidget):
             if data["state"] != "removed" or data["path"] != self.args[1]:
                 raise ValueError
             text = f"Runtime {self.row['version']} removed."
+            if self.plan.get("older"):
+                text += " Restart Steam when convenient to refresh its compatibility tools."
             switches = data.get("switches") or {}
             if switches.get("apps") or switches.get("shortcuts"):
                 text += " Apps and Steam shortcuts that used it were switched as shown."
