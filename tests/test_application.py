@@ -22,6 +22,28 @@ class Application(HomeTestCase):
         history = json.loads((self.home / ".config/leptron/config.json").read_text())["known_libraries"]
         self.assertEqual(history, {before: str(original), after: str(root)})
 
+    def check_launch_switches(self, directory, package):
+        shown = self.leptron_json("config", "show", package, "--json")
+        self.assertEqual((shown["video_hwaccel"], shown["gamepad_hotplug"]), (False, False))
+        video = self.leptron_json("config", "video", package, "on", "--json")
+        self.assertEqual((video["video_hwaccel"], video["gamepad_hotplug"]), (True, False))
+        hotplug = self.leptron_json("config", "hotplug", package, "on", "--json")
+        self.assertEqual((hotplug["video_hwaccel"], hotplug["gamepad_hotplug"]), (True, True))
+        persisted = json.loads((directory / "config.json").read_text())
+        self.assertEqual(persisted["launch_settings"], {"video_hwaccel": True, "gamepad_hotplug": True})
+        app = self.leptron_json("list", "--json")["apps"][0]
+        self.assertEqual((app["video_hwaccel"], app["gamepad_hotplug"]), (True, True))
+        code, out, err = self.leptron("config", "show", package, check=0)
+        self.assertIn("Hardware video decoding (experimental): on", out)
+        self.assertIn("Controller hotplug (experimental): on", out)
+        # Unknown switches the Runtime may add later are kept.
+        persisted["launch_settings"]["later"] = 1
+        (directory / "config.json").write_text(json.dumps(persisted))
+        self.leptron_json("config", "video", package, "off", "--json")
+        persisted = json.loads((directory / "config.json").read_text())
+        self.assertEqual(persisted["launch_settings"], {"video_hwaccel": False, "gamepad_hotplug": True, "later": 1})
+        self.leptron_json("config", "hotplug", package, "off", "--json")
+
     def test_share_is_explicit_and_storage_deduplicates_hardlinks(self):
         root = self.work / "Library"
         share = self.work / "Share"
@@ -56,6 +78,7 @@ class Application(HomeTestCase):
         self.leptron_json("config", "unshare", package, "Example", "--json")
         cleared = self.leptron_json("config", "media", package, "off", "--json")
         self.assertEqual(cleared["shared_folders"], {"custom": [], "defaults": ["Documents:rw"]})
+        self.check_launch_switches(directory, package)
         apk = directory / (package + ".apk")
         os.link(apk, directory / "obb" / "other")
         report = self.leptron_json("storage", "--json")

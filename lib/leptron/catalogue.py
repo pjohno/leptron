@@ -121,6 +121,7 @@ def read_entry(root, directory, verify):
                 shares = fmt.share_config(config) or {}
                 entry["shared_folders"] = len(shares.get("custom", []))
                 entry["media_shared"] = fmt.media_shared(shares)
+                entry.update(fmt.switches(config))
                 entry["display_metadata"] = {key: display_source(config, key)
                                              for key in ("name", "version_name", "launcher_label")}
             except fmt.Interrupted:

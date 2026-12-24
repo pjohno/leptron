@@ -279,6 +279,18 @@ def custom_share(item):
             not any(ord(char) < 32 or ord(char) == 127 for char in name + path))
 
 
+# Launch switches a Library app saves; the Runtime applies each as its launch
+# option, unless the launch sets it (Lepton interface 1.13).
+SWITCHES = ("video_hwaccel", "gamepad_hotplug")
+
+
+def switches(config):
+    """The app's saved launch switches; anything not saved as true is off."""
+    saved = config.get("launch_settings")
+    saved = saved if isinstance(saved, dict) else {}
+    return {key: saved.get(key) is True for key in SWITCHES}
+
+
 def media_shared(settings):
     """True when every media folder is among the app's shared default folders."""
     names = {item.partition(":")[0] for item in settings.get("defaults") or []}

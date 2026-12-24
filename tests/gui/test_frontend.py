@@ -607,6 +607,24 @@ print(json.dumps(dict(status="ok", package="org.example.game", media_shared=True
         self.assertTrue(media.isChecked())
         self.assertIn("Try later", page.message.text())
 
+    def test_video_and_hotplug_switches_save_through_the_cli(self):
+        page = self.catalogue()
+        for switch, command, field in ((page.video, "video", "video_hwaccel"),
+                                       (page.hotplug, "hotplug", "gamepad_hotplug")):
+            self.assertFalse(switch.isChecked())
+            self.assertIn("experimental", switch.text())
+            self.script("""
+assert sys.argv[1:] == ["config", "%s", "org.example.game", "on", "--json"], sys.argv
+print(json.dumps(dict(status="ok", package="org.example.game", %s=True)))
+""" % (command, field))
+            switch.job.cli = str(self.cli)
+            switch.click()
+            wait_until(lambda: not switch.job.busy)
+            self.assertTrue(switch.isChecked())
+            self.assertTrue(page.row[field])
+            self.assertIn("is on the next time", page.message.text())
+        self.assertIn("keyboard", page.hotplug.toolTip())
+
     def test_update_rejects_changed_targets_and_stages_only(self):
         from unittest.mock import patch
         page = self.catalogue()

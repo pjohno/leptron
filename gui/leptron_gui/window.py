@@ -92,7 +92,7 @@ class Window(QMainWindow):
             query.completed.connect(lambda data, error, key=kind: self.show_shortcuts(key, data, error))
             self.queries.append(query)
         self.waiting = []
-        self.jobs = [*self.queries, self.apps.job, self.apps.media.job, self.apps.play.lookup, self.apps.play.sessions,
+        self.jobs = [*self.queries, self.apps.job, *(s.job for s in self.apps.switches), self.apps.play.lookup, self.apps.play.sessions,
                      self.management.job, self.management.installer, self.runtimes.job, self.setup.job]
         if self.first_run:
             self.jobs.append(self.first_run.job)

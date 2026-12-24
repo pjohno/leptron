@@ -514,6 +514,14 @@ does not enable any folder.
 folders read-only; `off` stops it. Other folders are left as they are. Lepton
 applies the change the next time the app starts, from Leptron or from Steam.
 
+`leptron config video APP on|off` turns experimental hardware video decoding
+on or off for the app, and `leptron config hotplug APP on|off` experimental
+controller hotplug. Controller hotplug lets Android read all of the
+computer's input devices, including the keyboard. Both are saved with the
+app and apply the next time it starts, from Leptron or Steam, with a Lepton
+Runtime with interface 1.13 or later; a Steam launch option for the same
+setting wins. `config show` lists them.
+
 Destructive operations show their plan and ask, or take `--yes`. A script
 can preview first and then apply exactly that plan with `--yes --expect
 DIGEST`, using the `digest` or `plan` the preview returned. Longer Runtime operations can require Podman, the original Android

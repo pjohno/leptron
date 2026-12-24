@@ -61,6 +61,15 @@ The list shows the apps in the Library, their versions and their Runtimes.
 - **Share Music, Pictures and Videos (read-only)**: the app sees these
   folders, but can't change them. This applies the next time the app starts,
   from the Launcher or from Steam.
+- **Hardware video decoding (experimental)**: decodes video on the GPU for
+  apps that play it through Android.
+- **Controller hotplug (experimental)**: connect and disconnect controllers
+  while the app runs. Android can then read all of the computer's input
+  devices, including the keyboard, so leave it off unless you need it.
+
+  Both apply the next time the app starts, from the Launcher or from Steam,
+  with a Runtime with interface 1.13 or later. A Steam launch option for the
+  same setting wins.
 - **Add to Steam** / **Remove from Steam**: exit Steam first. Adding uses the
   selected Runtime and shows the Steam account for you to check. Removing can
   affect several accounts, and keeps the app's data.

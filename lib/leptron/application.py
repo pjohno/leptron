@@ -361,7 +361,16 @@ def sharing(args):
     with transactions.locked(chosen, package, write=action != "show") as root:
         directory, config, _ = fmt.load_app(root, package)
         value = fmt.share_config(config)
-        if action == "media":
+        if action in ("video", "hotplug"):
+            key = "video_hwaccel" if action == "video" else "gamepad_hotplug"
+            saved = config.get("launch_settings")
+            saved = dict(saved) if isinstance(saved, dict) else {}
+            saved[key] = args.state == "on"
+            if saved != config.get("launch_settings"):
+                transactions.ensure_selected(chosen)
+                fmt.atomic_json(directory / "config.json", dict(config, launch_settings=saved))
+                config = dict(config, launch_settings=saved)
+        elif action == "media":
             kept = [item for item in value.get("defaults") or [] if item.partition(":")[0] not in fmt.MEDIA]
             defaults = kept + (list(fmt.MEDIA) if args.state == "on" else [])
             value = {key: item for key, item in value.items() if key != "defaults"}
@@ -386,8 +395,8 @@ def sharing(args):
             if value != config.get("shared_folders", {}):
                 transactions.ensure_selected(chosen)
                 fmt.atomic_json(directory / "config.json", dict(config, shared_folders=value))
-    return {"package": package, "shared_folders": value, "media_shared": fmt.media_shared(value),
-            "preferred_runtime": preference(config)}
+    return dict({"package": package, "shared_folders": value, "media_shared": fmt.media_shared(value),
+                 "preferred_runtime": preference(config)}, **fmt.switches(config))
 
 
 def library_overlap(first, second):

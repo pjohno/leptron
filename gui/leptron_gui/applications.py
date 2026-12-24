@@ -28,15 +28,17 @@ def identity(library):
     return path, key
 
 
-class Media(QCheckBox):
-    """Share the person's Music, Pictures and Videos folders read-only."""
+class Switch(QCheckBox):
+    """One of the app's saved settings, changed through 'leptron config'."""
 
-    def __init__(self, page, cli):
-        super().__init__("Share Music, Pictures and Videos (read-only)")
+    def __init__(self, page, cli, text, name, tip, command, field, done):
+        super().__init__(text)
         self.page = page
-        self.setAccessibleName("Share media folders")
-        self.setToolTip("The app sees these folders in Android's own Music, Pictures and Movies folders, "
-                        "and cannot change them. Takes effect the next time the app starts.")
+        self.command = command
+        self.field = field
+        self.done = done
+        self.setAccessibleName(name)
+        self.setToolTip(tip + " Takes effect the next time the app starts.")
         self.job = Query(cli, "app-config", self)
         self.job.completed.connect(self.saved)
         self.clicked.connect(self.change)
@@ -44,7 +46,7 @@ class Media(QCheckBox):
     def select(self):
         row = self.page.row
         self.setVisible(bool(row and row["state"] == "ready"))
-        self.setChecked(bool(row and row.get("media_shared") is True))
+        self.setChecked(bool(row and row.get(self.field) is True))
         self.controls()
 
     def controls(self):
@@ -55,7 +57,7 @@ class Media(QCheckBox):
         if not row or self.job.busy:
             return
         self.request = row
-        self.job.start(app_args=["config", "media", row["package"], "on" if checked else "off"])
+        self.job.start(app_args=["config", self.command, row["package"], "on" if checked else "off"])
         self.controls()
 
     def saved(self, data, error):
@@ -67,11 +69,33 @@ class Media(QCheckBox):
         if error or data.get("status") != "ok" or data.get("package") != row["package"]:
             self.page.message.setText(error or data.get("message") or "The setting was not changed.")
         else:
-            row["media_shared"] = data.get("media_shared") is True
-            self.page.message.setText("Media folders {} the next time the app starts.".format(
-                "are shared" if row["media_shared"] else "stop being shared"))
+            row[self.field] = data.get(self.field) is True
+            self.page.message.setText(self.done[row[self.field]] + " the next time the app starts.")
         if row is self.page.row:
             self.select()
+
+
+def media_switch(page, cli):
+    return Switch(page, cli, "Share Music, Pictures and Videos (read-only)", "Share media folders",
+                  "The app sees these folders in Android's own Music, Pictures and Movies folders, "
+                  "and cannot change them.", "media", "media_shared",
+                  {True: "Media folders are shared", False: "Media folders stop being shared"})
+
+
+def video_switch(page, cli):
+    return Switch(page, cli, "Hardware video decoding (experimental)", "Hardware video decoding",
+                  "Decodes video on the GPU for apps that play it through Android. Needs a Lepton Runtime "
+                  "with interface 1.13 or later; a Steam launch option for it wins.", "video", "video_hwaccel",
+                  {True: "Hardware video decoding is on", False: "Hardware video decoding is off"})
+
+
+def hotplug_switch(page, cli):
+    return Switch(page, cli, "Controller hotplug (experimental)", "Controller hotplug",
+                  "Connect and disconnect controllers while the app runs. Android can then read all of this "
+                  "computer's input devices, including the keyboard, not just controllers: leave it off unless "
+                  "you need it. Needs a Lepton Runtime with interface 1.13 or later; a Steam launch option for "
+                  "it wins.", "hotplug", "gamepad_hotplug",
+                  {True: "Controller hotplug is on", False: "Controller hotplug is off"})
 
 
 class Applications(QWidget):
@@ -112,8 +136,12 @@ class Applications(QWidget):
         self.details.addWidget(self.description)
         self.play = Play(self, cli)
         self.details.addWidget(self.play)
-        self.media = Media(self, cli)
-        self.details.addWidget(self.media)
+        self.media = media_switch(self, cli)
+        self.video = video_switch(self, cli)
+        self.hotplug = hotplug_switch(self, cli)
+        self.switches = (self.media, self.video, self.hotplug)
+        for switch in self.switches:
+            self.details.addWidget(switch)
         self.shortcuts = Shortcuts(self)
         self.details.addWidget(self.shortcuts)
         self.profiles = Profiles(self)
@@ -229,7 +257,8 @@ class Applications(QWidget):
             else:
                 self.description.setText(f"{self.selected}\n\n{row.get('message') or row['state']}")
         self.play.select()
-        self.media.select()
+        for switch in self.switches:
+            switch.select()
         self.profiles.select()
         self.controls(self.can_stop)
 
@@ -241,7 +270,8 @@ class Applications(QWidget):
         self.progress.setVisible(self.phase in ("preview", "execute"))
         self.add.setEnabled(ready and self.target is not None)
         self.play.controls()
-        self.media.controls()
+        for switch in self.switches:
+            switch.controls()
         self.shortcuts.controls()
         self.profiles.controls()
         installed = bool(self.row and self.row["state"] != "retained")

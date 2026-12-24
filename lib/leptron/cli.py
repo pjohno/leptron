@@ -1314,6 +1314,10 @@ def config_text(result):
     if "media_shared" in result:
         lines.append("Media folders (Music, Pictures, Videos): {}".format(
             "shared read-only" if result["media_shared"] else "not shared"))
+    if "video_hwaccel" in result:
+        lines.append("Hardware video decoding (experimental): {}".format("on" if result["video_hwaccel"] else "off"))
+    if "gamepad_hotplug" in result:
+        lines.append("Controller hotplug (experimental): {}".format("on" if result["gamepad_hotplug"] else "off"))
     chosen = result.get("preferred_runtime")
     if isinstance(chosen, dict):
         lines.append("Lepton Runtime: {}".format(chosen.get("tool_id") or chosen.get("path")))
@@ -1645,10 +1649,17 @@ def build_parser():
     media = config_commands.add_parser("media", help="share Music, Pictures and Videos read-only, or stop")
     media.add_argument("app", metavar="APP")
     media.add_argument("state", choices=("on", "off"))
+    video = config_commands.add_parser("video", help="hardware video decoding (experimental) on or off")
+    video.add_argument("app", metavar="APP")
+    video.add_argument("state", choices=("on", "off"))
+    hotplug = config_commands.add_parser("hotplug", help="controller hotplug (experimental) on or off")
+    hotplug.add_argument("app", metavar="APP")
+    hotplug.add_argument("state", choices=("on", "off"))
     for sub, topic in ((run, ("run",)), (stop, ("stop",)), (session_list, ("session", "list")),
                        (session_info, ("session", "info")), (show, ("config", "show")),
                        (share, ("config", "share")), (unshare, ("config", "unshare")),
-                       (media, ("config", "media"))):
+                       (media, ("config", "media")), (video, ("config", "video")),
+                       (hotplug, ("config", "hotplug"))):
         add_json(sub)
         sub.set_defaults(handler=cmd_application)
         parsers[topic] = sub
