@@ -14,7 +14,7 @@ installs and updates Lepton Runtimes, and adds apps to Steam and the desktop
 menu. It comes as a desktop app, **Leptron Launcher**, and as a command-line
 tool, `leptron`.
 
-> **Independent community project, in development.** Not affiliated with,
+> **Independent community project, early release.** Not affiliated with,
 > supported by, or endorsed by Valve. You provide the apps.
 >
 > **AI assistance.** AI tools have been used to aid development; the author
@@ -41,7 +41,9 @@ sh leptron-VERSION.install.sh
 ```
 
 Both need x86_64 Linux with Python 3.9 or newer (SteamOS has it). Nothing is
-installed system-wide and no root access is needed.
+installed system-wide and no root access is needed. Library apps need Lepton
+Runtime 0.5.0 or later, which Leptron downloads from Lepton's GitHub releases.
+Releases are signed: see [INSTALL.md](INSTALL.md) to verify a download.
 
 ## Common commands
 

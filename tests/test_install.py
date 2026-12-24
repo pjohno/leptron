@@ -28,8 +28,10 @@ import leptron
 from leptron import cli, paths, releases, self_releases, self_update
 
 V1 = (ROOT / "VERSION").read_text().strip()
-V2 = "0.1.0-test.2"
-V3 = "0.1.0-test.3"
+# Test builds newer than any real VERSION: V1 (the tree's VERSION) < V2 < V3 < STABLE.
+V2 = "9.0.0-test.2"
+V3 = "9.0.0-test.3"
+STABLE = "9.0.0"
 
 
 def load_installer():
@@ -879,7 +881,7 @@ class TrustedInstaller(Installer):
         cls.public = [key.with_suffix(".pub").read_text().split()[1] for key in cls.keys]
         (tree / "keys/leptron_allowed_signers").write_text(
             "".join(f"leptron-release ssh-ed25519 {k}\n" for k in cls.public))
-        for version in (V1, V2, V3, "0.1.0"):
+        for version in (V1, V2, V3, STABLE):
             key = cls.keys[0] if version == V3 else cls.keys[1]
             subprocess.run([sys.executable, "-I", "-B", str(tree / "scripts/build-dist.py"),
                             "--version", version, "--out", str(cls.signed), "--signing-key", str(key)],
@@ -887,7 +889,7 @@ class TrustedInstaller(Installer):
         # What a release publishes: the same CLI files plus a (synthetic) Launcher and source archive.
         cls.published = cls.dist / "published"
         cls.published.mkdir()
-        for version in (V1, V2, V3, "0.1.0"):
+        for version in (V1, V2, V3, STABLE):
             cls.extend(cls.published, version)
 
     @classmethod
@@ -1084,18 +1086,18 @@ class TrustedInstaller(Installer):
 
     def test_self_update_lists_launcher_and_sources_but_never_downloads_them(self):
         self.enrol()
-        feed = self.feed("0.1.0")
+        feed = self.feed(STABLE)
         preview = self.change(feed, "update", "--dry-run")
         listed = [a for a in preview["plan"]["selection"]["assets"]]
-        names = self_releases.asset_names("0.1.0")
+        names = self_releases.asset_names(STABLE)
         self.assertIn(names["launcher"], listed)
         self.assertIn(names["sources"], listed)
         result = self.change(feed, "update", "--yes", "--expect", preview["digest"])
         self.assertEqual(result["installer"]["state"], "installed")
-        self.assertEqual(self.installed_version(), "0.1.0")
+        self.assertEqual(self.installed_version(), STABLE)
         downloaded = [c.args[0].split("/")[-1] for c in feed._open.call_args_list]
         self.assertEqual(set(downloaded), {names[k] for k in ("manifest", "signature", "archive", "installer")})
-        record = json.loads((self.data / "versions/0.1.0/INSTALL-RECORD.json").read_text())
+        record = json.loads((self.data / "versions" / STABLE / "INSTALL-RECORD.json").read_text())
         self.assertEqual(record["sources_sha256"], hashlib.sha256((self.published / names["sources"]).read_bytes()).hexdigest())
         # Rollback after self-update re-verifies the four-line signature.
         preview = self.leptron_json("self", "rollback", "--dry-run", "--json", program=self.command)
@@ -1107,13 +1109,13 @@ class TrustedInstaller(Installer):
     def test_self_update_refuses_internal_builds(self):
         # A validly signed CLI-only or Launcher-only build is not a release.
         self.enrol()
-        for dist in (self.signed, self.with_lines("0.1.0", self.line("0.1.0", "launcher"))):
-            result = self.change(self.feed("0.1.0", dist=dist), "update", "--dry-run", code=1)
+        for dist in (self.signed, self.with_lines(STABLE, self.line(STABLE, "launcher"))):
+            result = self.change(self.feed(STABLE, dist=dist), "update", "--dry-run", code=1)
             self.assertEqual(result["reason"], "malformed-response")
         # Even with all six assets, the signed checksums must list all four payloads.
-        folder = self.with_lines("0.1.0", self.line("0.1.0", "launcher"))
-        shutil.copy(self.published / self_releases.sources_name("0.1.0"), folder)
-        result = self.change(self.feed("0.1.0", dist=folder), "update", "--dry-run", code=3)
+        folder = self.with_lines(STABLE, self.line(STABLE, "launcher"))
+        shutil.copy(self.published / self_releases.sources_name(STABLE), folder)
+        result = self.change(self.feed(STABLE, dist=folder), "update", "--dry-run", code=3)
         self.assertEqual(result["reason"], "manifest")
         self.assertEqual(self.installed_version(), V1)
 
@@ -1146,16 +1148,16 @@ class TrustedInstaller(Installer):
 
     def test_self_update_preview_and_checked_apply(self):
         self.enrol()
-        feed = self.feed(V2, V3, "0.1.0")
+        feed = self.feed(V2, V3, STABLE)
         before = inventory(self.home)
         result = self.change(feed, "update", "--dry-run")
-        self.assertEqual(result["plan"]["target"], "0.1.0")
+        self.assertEqual(result["plan"]["target"], STABLE)
         self.assertEqual(result["plan"]["authentication"], "verified")
         self.assertEqual(before, inventory(self.home))
         self.env.update(LEPTRON_TEST_FAIL_AT="after-swap", BASH_ENV="/invalid", PYTHONPATH="/invalid")
         result = self.change(feed, "update", "--yes", "--expect", result["digest"])
         self.assertEqual(result["installer"]["state"], "installed")
-        self.assertEqual(self.installed_version(), "0.1.0")
+        self.assertEqual(self.installed_version(), STABLE)
         self.assertEqual(result["previous_version"], V1)
         self.assertFalse(result["recovery_required"])
         self.assertEqual(self.change(feed, "update", V2, "--prereleases", "--dry-run", code=3)["reason"], "not-newer")
@@ -1201,7 +1203,7 @@ class TrustedInstaller(Installer):
 
     def test_self_update_under_lock_stale_and_pending(self):
         self.enrol()
-        feed = self.feed("0.1.0")
+        feed = self.feed(STABLE)
         digest = self.change(feed, "update", "--dry-run")["digest"]
         real = self_update.handoff
         staging = []
@@ -1230,7 +1232,7 @@ class TrustedInstaller(Installer):
 
     def test_self_update_busy_and_unknown_outcome(self):
         self.enrol()
-        feed = self.feed("0.1.0")
+        feed = self.feed(STABLE)
         digest = self.change(feed, "update", "--dry-run")["digest"]
         with (self.data / ".install.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -1267,7 +1269,7 @@ class TrustedInstaller(Installer):
 
     def test_self_update_unenrolled_or_foreign_command(self):
         self.install()
-        feed = self.feed("0.1.0")
+        feed = self.feed(STABLE)
         self.assertEqual(self.change(feed, "update", "--dry-run", code=3)["reason"], "trust-required")
         self.command.unlink()
         self.command.write_text("foreign")
@@ -1277,7 +1279,7 @@ class TrustedInstaller(Installer):
     def test_self_update_trust_rotation_at_handoff(self):
         from leptron import self_trust as trust
         self.enrol()
-        feed = self.feed("0.1.0")
+        feed = self.feed(STABLE)
         digest = self.change(feed, "update", "--dry-run")["digest"]
         real = self_update.handoff
 
@@ -1319,7 +1321,7 @@ class TrustedInstaller(Installer):
 
     def test_self_update_owner_changes_at_handoff(self):
         self.enrol()
-        feed = self.feed("0.1.0")
+        feed = self.feed(STABLE)
         digest = self.change(feed, "update", "--dry-run")["digest"]
         real = self_update.handoff
 
@@ -1336,7 +1338,7 @@ class TrustedInstaller(Installer):
 
     def test_self_update_installer_failure_preserves_recovery(self):
         self.enrol()
-        feed = self.feed("0.1.0")
+        feed = self.feed(STABLE)
         digest = self.change(feed, "update", "--dry-run")["digest"]
         original = subprocess.run
 
@@ -1354,7 +1356,7 @@ class TrustedInstaller(Installer):
 
     def test_self_update_command_cancellation_and_timeout(self):
         self.enrol()
-        feed = self.feed("0.1.0")
+        feed = self.feed(STABLE)
         with mock.patch.dict(os.environ, self.env, clear=True), \
                 mock.patch.object(leptron, "PROGRAM", (self.data / "current").resolve()), \
                 mock.patch.object(releases, "Transport", return_value=feed), \

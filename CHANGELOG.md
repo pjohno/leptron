@@ -3,6 +3,24 @@
 Leptron uses semantic versioning. Builds before the first release are
 `0.1.0-dev.N`.
 
+## 0.1.0
+
+First public release of Leptron: the `leptron` command-line tool and the Leptron Launcher
+AppImage, both version 0.1.0. Library apps need Lepton Runtime 0.5.0 or later; an older Runtime
+(v0.4.x) can be installed and removed for Steam games. Changes since 0.1.0-dev.24:
+
+- `runtime remove` no longer refuses a Runtime that fails its checks: with a Runtime of interface
+  1.12 the removal plan warns instead, and app data outside the Runtime's folder is kept.
+- Install an older Lepton Runtime (v0.4.4) with `runtime install` or the Launcher. It is listed as
+  older: Steam games can use it, Library apps need Lepton Runtime 0.5.0 or later.
+- Remove an older (v0.4.x) Runtime with its own removal tool: Leptron shows that tool's plan for
+  confirmation, then runs it. Its refusals are shown as they are.
+- `config video APP on|off` and `config hotplug APP on|off`, and two Launcher checkboxes,
+  **Hardware video decoding (experimental)** and **Controller hotplug (experimental)**, save an
+  app's launch settings; the Runtime applies them at the next start, from Leptron or Steam
+  (interface 1.13). A Steam launch option for the same setting wins. `config show` and `list`
+  report both.
+
 ## 0.1.0-dev.24 (unreleased)
 
 - `runtime remove` (and **Remove** on the Runtimes page) no longer refuses a Runtime that apps or
