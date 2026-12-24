@@ -92,7 +92,7 @@ class Window(QMainWindow):
             query.completed.connect(lambda data, error, key=kind: self.show_shortcuts(key, data, error))
             self.queries.append(query)
         self.waiting = []
-        self.jobs = [*self.queries, self.apps.job, *(s.job for s in self.apps.switches), self.apps.play.lookup, self.apps.play.sessions,
+        self.jobs = [*self.queries, self.management.command_job, self.apps.job, *(s.job for s in self.apps.switches), self.apps.play.lookup, self.apps.play.sessions,
                      self.management.job, self.management.installer, self.runtimes.job, self.setup.job]
         if self.first_run:
             self.jobs.append(self.first_run.job)
@@ -147,8 +147,13 @@ class Window(QMainWindow):
             else:
                 self.management.controls()
                 self.present()
-                # A newer CLI in this Launcher is offered once everything has loaded.
-                QTimer.singleShot(0, self.management.offer_update)
+                # Start-up offers (a newer carried CLI, a missing command) once everything has loaded.
+                QTimer.singleShot(0, self.offer_at_start)
+
+    def offer_at_start(self):
+        # One question at a time: a newer carried CLI first, then a missing command.
+        self.management.offer_update()
+        self.management.offer_command()
 
     def present(self):
         unconfigured = bool(self.library and self.library.get("state") == "unconfigured")

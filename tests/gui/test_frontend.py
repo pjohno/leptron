@@ -1155,6 +1155,41 @@ emit(operation=op, digest='a'*64, active_version=target, previous_version='2.0',
         self.assertEqual(log.read_text().splitlines()[1:], ["--json", str(release["archive"])])
         self.assertFalse(w2.refresh.isEnabled())
 
+    def test_a_missing_leptron_command_is_offered_back_once_at_start(self):
+        from unittest.mock import patch
+        from PySide6.QtWidgets import QMessageBox
+        w = Window(str(ROOT / "bin/leptron"))
+        self.addCleanup(w.close)
+        w.show()
+        wait_until(w.refresh.isEnabled)
+        m = w.management
+        # A source checkout is not managed: nothing is asked.
+        with patch.object(QMessageBox, "exec", side_effect=AssertionError("asked")):
+            m.offer_command()
+        m.info = dict(m.info or {}, managed=True, command_state="leptron")
+        with patch.object(QMessageBox, "exec", side_effect=AssertionError("asked")):
+            m.offer_command()
+        m.info["command_state"] = "absent"
+        self.choose_dialog_button(QMessageBox.ButtonRole.RejectRole)
+        with patch.object(m.command_job, "start") as start:
+            m.offer_command()
+            self.assertFalse(start.called)
+            self.assertIn("restore-command", m.message.text())
+            m.offer_command()  # once per start
+            self.assertFalse(start.called)
+        m.command_offered = False
+        with patch.object(QMessageBox, "clickedButton",
+                          lambda box: next(b for b in box.buttons()
+                                           if box.buttonRole(b) == QMessageBox.ButtonRole.AcceptRole)), \
+                patch.object(m.command_job, "start") as start:
+            m.offer_command()
+            start.assert_called_once_with("restore-command")
+        m.command_restored(dict(status="ok", state="restored", message="Put the leptron command back: X"), "")
+        self.assertEqual(m.message.text(), "Put the leptron command back: X")
+        self.assertEqual(m.info["command_state"], "leptron")
+        m.command_restored(dict(status="error", message="no"), "")
+        self.assertEqual(m.message.text(), "Could not put the leptron command back.")
+
     def test_accepting_the_start_up_offer_installs_and_restarts(self):
         from unittest.mock import patch
         home = self.private_home()

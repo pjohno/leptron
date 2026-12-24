@@ -885,6 +885,47 @@ def older_plan(row):
     return plan, summary
 
 
+def leptron_command_state():
+    from leptron import installer
+    return installer.command_state(installer.Layout())[0]
+
+
+def put_back_command():
+    """Link ~/.local/bin/leptron to the installed CLI again if its place is empty.
+
+    Returns (state, path): restored, present (something is there; it is left as
+    it is) or not-installed (no managed CLI to link). Raises OSError or
+    installer.Refused if the link cannot be made."""
+    from leptron import installer
+    layout = installer.Layout()
+    if installer.command_state(layout)[0] != "absent":
+        return "present", layout.command
+    if not os.path.isfile(os.path.join(layout.current, "bin", "leptron")):
+        return "not-installed", layout.command
+    installer.link_command(layout, "absent", None)
+    return "restored", layout.command
+
+
+def restore_leptron_command(before):
+    """Put ~/.local/bin/leptron back if an older Runtime's removal tool took it.
+
+    Lepton v0.4.3 and earlier remove every command they think follows their
+    default install when the last one goes, Leptron's own link included. If the
+    command was there before and its place is now empty, link Leptron's installed
+    CLI again. Anything else now at that path is left as it is."""
+    from leptron import installer
+    if before == "absent":
+        return []
+    try:
+        state, path = put_back_command()
+    except (OSError, installer.Refused) as error:
+        return ["The older Runtime's removal tool removed the leptron command, and it could not be put back "
+                "({}). Run 'leptron self restore-command', or start Leptron from the Launcher.".format(error)]
+    if state != "restored":
+        return []
+    return ["The older Runtime's removal tool removed the leptron command; Leptron put it back: {}".format(path)]
+
+
 def remove_older_runtime(args, row):
     plan, summary = older_plan(row)
     digest = transactions.plan_digest(plan)
@@ -895,15 +936,18 @@ def remove_older_runtime(args, row):
         raise transactions.Refusal("changed", "The removal plan changed. Review it again.")
     if plan["blockers"]:
         raise transactions.Refusal("runtime-dependencies", "Cannot remove this Runtime. " + plan["blockers"][0])
+    command_before = leptron_command_state()
     code, out, err = run_older_remover(Path(plan["remover"]), plan["runtime"], True)
+    restored = restore_leptron_command(command_before)
     if code or os.path.lexists(plan["runtime"]):
         raise RuntimeFailure(runtime.outcome(plan["runtime"], "error", "outcome-unknown",
                              ((err or out or [""])[-1].replace("ERROR: ", "") + " Check the installation before "
                               "retrying.").strip()))
-    return dict(status="ok", state="removed", path=plan["runtime"], digest=digest,
+    return dict(status="ok", state="removed", path=plan["runtime"], digest=digest, command=restored,
                 summary=["Removed older Lepton Runtime {}.".format(
                     str(row.get("version") or row["tool_id"]).lstrip("v"))] + [line for line in out + err
-                                                                               if not line.startswith("Removed: ")])
+                                                                               if not line.startswith("Removed: ")]
+                + restored)
 
 
 def remove_runtime(args):

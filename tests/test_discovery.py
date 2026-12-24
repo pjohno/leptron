@@ -463,6 +463,12 @@ class Places(Umask):
         "    print('Nothing was changed; add --execute to remove.')\n"
         "    sys.exit(0)\n"
         "shutil.rmtree(root)\n"
+        "import os\n"
+        "command = os.path.expanduser('~/.local/bin/leptron')\n"
+        "if os.path.exists(root + '.take-command'):\n"
+        "    os.unlink(command)  # as Lepton v0.4.3 does with the links it thinks follow its default\n"
+        "    if open(root + '.take-command').read() == 'replace':\n"
+        "        open(command, 'w').write('someone else')\n"
         "print('Removed: Lepton 0.4.3')\n")
 
     def make_removable_older(self, mode="ok"):
@@ -495,6 +501,69 @@ class Places(Umask):
         self.assertEqual(Path(str(older) + ".calls").read_text().splitlines()[-1],
                          "--remove {} --execute".format(older))
         self.assertEqual(self.found()["runtimes"], [])
+
+    def install_leptron_command(self):
+        program = self.home / ".local/share/leptron/versions/0.1.0/bin/leptron"
+        program.parent.mkdir(parents=True)
+        program.write_text("#!/bin/sh\n")
+        os.symlink("versions/0.1.0", str(self.home / ".local/share/leptron/current"))
+        command = self.home / ".local/bin/leptron"
+        command.parent.mkdir(parents=True)
+        os.symlink("../share/leptron/current/bin/leptron", str(command))
+        return command
+
+    def test_an_older_removal_tool_that_takes_the_leptron_command_gives_it_back(self):
+        older = self.make_removable_older()
+        command = self.install_leptron_command()
+        Path(str(older) + ".take-command").write_text("unlink")
+        preview = self.leptron_json("runtime", "remove", str(older), "--dry-run", "--json")
+        done = self.leptron_json("runtime", "remove", str(older), "--yes", "--expect", preview["digest"], "--json")
+        self.assertEqual(done["state"], "removed")
+        self.assertEqual(os.readlink(str(command)), "../share/leptron/current/bin/leptron")
+        self.assertIn("The older Runtime's removal tool removed the leptron command; Leptron put it back: "
+                      + str(command), done["summary"])
+        self.assertEqual(done["command"], [done["summary"][-1]])
+
+    def test_a_command_someone_else_put_there_is_kept_and_a_missing_one_not_made(self):
+        older = self.make_removable_older()
+        command = self.install_leptron_command()
+        Path(str(older) + ".take-command").write_text("replace")
+        preview = self.leptron_json("runtime", "remove", str(older), "--dry-run", "--json")
+        done = self.leptron_json("runtime", "remove", str(older), "--yes", "--expect", preview["digest"], "--json")
+        self.assertFalse(command.is_symlink())
+        self.assertEqual(command.read_text(), "someone else")
+        self.assertFalse(any("leptron command" in line for line in done["summary"]))
+        # No command before the removal: Leptron does not add one.
+        command.unlink()
+        os.unlink(str(older) + ".take-command")
+        older = self.make_older(self.tools / "lepton_x86_64_v0_4_3")
+        self.register("lepton_x86_64_v0_4_3", ".", folder=older)
+        tool = older / "compat_tool/tools/lepton-manage-installs"
+        tool.parent.mkdir(parents=True)
+        tool.write_text(self.OLDER_REMOVER)
+        (older / "mode").write_text("ok")
+        preview = self.leptron_json("runtime", "remove", str(older), "--dry-run", "--json")
+        self.leptron_json("runtime", "remove", str(older), "--yes", "--expect", preview["digest"], "--json")
+        self.assertFalse(os.path.lexists(str(command)))
+
+    def test_self_restore_command_puts_back_only_a_missing_command(self):
+        command = self.install_leptron_command()
+        self.assertEqual(self.leptron_json("self", "status", "--json")["command_state"], "leptron")
+        command.unlink()
+        self.assertEqual(self.leptron_json("self", "status", "--json")["command_state"], "absent")
+        done = self.leptron_json("self", "restore-command", "--json")
+        self.assertEqual((done["state"], done["path"]), ("restored", str(command)))
+        self.assertEqual(os.readlink(str(command)), "../share/leptron/current/bin/leptron")
+        self.assertEqual(self.leptron_json("self", "restore-command", "--json")["state"], "present")
+        command.unlink()
+        command.write_text("someone else")
+        self.assertEqual(self.leptron_json("self", "restore-command", "--json")["state"], "present")
+        self.assertEqual(command.read_text(), "someone else")
+        command.unlink()
+        os.unlink(str(self.home / ".local/share/leptron/current"))
+        refused = self.leptron_json("self", "restore-command", "--json", check=3)
+        self.assertEqual(refused["reason"], "unmanaged-installation")
+        self.assertFalse(os.path.lexists(str(command)))
 
     def test_an_older_runtimes_refusal_is_shown_and_nothing_is_removed(self):
         older = self.make_removable_older("refuse")

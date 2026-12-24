@@ -46,6 +46,10 @@ class Management(QWidget):
         self.locked = self.uncertain = False
         # The start-up offer of a newer carried CLI is made once per start.
         self.offered = False
+        # So is the offer to put a missing ~/.local/bin/leptron back.
+        self.command_offered = False
+        self.command_job = Query(cli, "restore-command", self)
+        self.command_job.completed.connect(self.command_restored)
         outer = QVBoxLayout(self)
         outer.setSpacing(14)
         header = QHBoxLayout()
@@ -353,6 +357,40 @@ class Management(QWidget):
             return
         self.offered = True
         self.install_matching(offered=True)
+
+    def offer_command(self):
+        """Once per start: if the managed CLI's command ~/.local/bin/leptron is
+        missing (removing an older Lepton Runtime outside Leptron can take it),
+        offer to put it back. The CLI makes the link; anything there is kept."""
+        info = self.info or {}
+        if (self.command_offered or not info.get("managed") or info.get("command_state") != "absent"
+                or self.command_job.busy or not self.idle()):
+            return
+        self.command_offered = True
+        box = QMessageBox(self)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        box.setWindowTitle("The leptron command is missing")
+        box.setText("The leptron command (~/.local/bin/leptron) is missing. Put it back?")
+        box.setInformativeText("Your terminal uses it. Removing an older Lepton Runtime outside Leptron can remove "
+                               "it. Leptron Launcher, the menu and Steam keep working without it.")
+        accept = box.addButton("Put back", QMessageBox.ButtonRole.AcceptRole)
+        box.setDefaultButton(accept)
+        box.addButton("Not now", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        box.deleteLater()
+        if box.clickedButton() != accept:
+            self.report("Not now. Run 'leptron self restore-command' by its full path, "
+                        "~/.local/share/leptron/current/bin/leptron, to put the command back later.")
+            return
+        self.command_job.start("restore-command")
+
+    def command_restored(self, data, error):
+        if error or not data or data.get("status") != "ok":
+            self.report("Could not put the leptron command back.", error or (data or {}).get("message", ""))
+        else:
+            self.report(data.get("message", "Put the leptron command back."))
+            if self.info is not None:
+                self.info["command_state"] = "leptron" if data.get("state") == "restored" else "present"
 
     def install_matching(self, offered=False):
         release, cli = self.host.release, self.host.cli_version

@@ -20,6 +20,9 @@ AppImage, both version 0.1.0. Library apps need Lepton Runtime 0.5.0 or later; a
   app's launch settings; the Runtime applies them at the next start, from Leptron or Steam
   (interface 1.13). A Steam launch option for the same setting wins. `config show` and `list`
   report both.
+- Removing an older Lepton Runtime (v0.4.3 or earlier) with its own tool could also remove the
+  `leptron` command; Leptron now puts it back. `self restore-command` does the same, `self status`
+  reports `command_state`, and Leptron Launcher offers to put a missing command back at start-up.
 
 ## 0.1.0-dev.24 (unreleased)
 

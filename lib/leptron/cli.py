@@ -190,6 +190,21 @@ def cmd_self(args):
     return EXIT_OK
 
 
+def cmd_self_restore_command(args):
+    from leptron import application, installer
+    try:
+        state, path = application.put_back_command()
+    except (OSError, installer.Refused) as exc:
+        return local_failure(args, "Cannot put the leptron command back", "command", exc, error=True)
+    if state == "not-installed":
+        return local_failure(args, "Cannot put the leptron command back", "unmanaged-installation",
+                             "Leptron is not installed in its own folder; install it with its installer.")
+    message = {"restored": "Put the leptron command back: {}",
+               "present": "{} is already there; it was left as it is."}[state].format(path)
+    emit({"status": "ok", "state": state, "path": path, "message": message}, args.json, message)
+    return EXIT_OK
+
+
 def cmd_status(args):
     from leptron import status
     result = status.collect()
@@ -1438,6 +1453,13 @@ def build_parser():
         add_json(sub)
         sub.set_defaults(handler=cmd_self)
         parsers[("self", name)] = sub
+
+    sub = own_commands.add_parser("restore-command", help="put the leptron command in ~/.local/bin back if it is missing",
+                                  description="Link ~/.local/bin/leptron to the installed Leptron again if nothing is "
+                                              "there. Anything already there is left as it is.")
+    add_json(sub)
+    sub.set_defaults(handler=cmd_self_restore_command)
+    parsers[("self", "restore-command")] = sub
 
     for name, help_text in (("update", "review or install a newer authenticated Leptron release"),
                             ("rollback", "review or switch to the previous local Leptron installation")):

@@ -9,6 +9,7 @@ leptron self available [--prereleases] [--json]
 leptron self check [--prereleases] [--json]
 leptron self update [VERSION] [--prereleases] [--dry-run | --yes --expect DIGEST] [--json]
 leptron self rollback [--dry-run | --yes --expect DIGEST] [--json]
+leptron self restore-command [--json]
 leptron runtime list [--all] [--for APP] [--json]
 leptron runtime info R [--verbose] [--timeout SECONDS] [--json]
 leptron runtime check R [--timeout SECONDS] [--json]
@@ -300,7 +301,9 @@ while leaving the inventory readable.
 
 - `self status` reads only the local installation. It reports `running_version`,
   `program`, `mode` (source or installed), `managed`, `active_version`,
-  `previous_version` and `rollback_available`. Unrecognised links give null
+  `previous_version`, `command_state` and `rollback_available`. `command_state`
+  is what `~/.local/bin/leptron` is: `absent`, `leptron`, `lepton-runtime`,
+  `dangling`, `other-link` or `other-file`. Unrecognised links give null
   versions. Managed means this process runs from the active version with
   matching installation records. The previous version is inventory.
   `rollback_available` requires a successful local installer review, including
@@ -309,6 +312,11 @@ while leaving the inventory readable.
   `no-rollback` or `recovery-required`. `recovery_required` indicates an
   outstanding installer journal or trust write. Always preview again before
   execution.
+- `self restore-command` links `~/.local/bin/leptron` to the installed CLI
+  again when nothing is there; its `state` is `restored`, or `present` when
+  something is (it is left as it is). Removing an older Lepton Runtime (v0.4.3
+  or earlier) with its own tool can remove the command; `runtime remove` puts it
+  back by itself, and Leptron Launcher offers to at start-up.
 - `self available` reads the public `pjohno/leptron` GitHub release list.
   It returns `releases` in descending SemVer order with `tag`, `version` and
   `prerelease`. Its `state` is `available`, `no-releases` or `no-stable-releases`.

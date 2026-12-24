@@ -443,6 +443,10 @@ class Runtimes(QWidget):
             text = f"Runtime {self.row['version']} removed."
             if self.plan.get("older"):
                 text += " Restart Steam when convenient to refresh its compatibility tools."
+                command = data.get("command") or []
+                if not isinstance(command, list) or not all(isinstance(line, str) for line in command):
+                    raise ValueError
+                text += "".join(" " + line for line in command)
             switches = data.get("switches") or {}
             if switches.get("apps") or switches.get("shortcuts"):
                 text += " Apps and Steam shortcuts that used it were switched as shown."

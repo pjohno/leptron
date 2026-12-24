@@ -131,6 +131,11 @@ Shows the versions of the Launcher and of the installed `leptron` command.
 - **Recheck installation**: reads the installation again after an interrupted
   change.
 
+If the `leptron` command (`~/.local/bin/leptron`) is missing, Leptron Launcher
+asks at start-up whether to put it back. Removing an older Lepton Runtime
+(v0.4.3 or earlier) outside Leptron can remove it; removing one with Leptron
+puts it back by itself. The menu and Steam shortcuts don't need it.
+
 After an update, a rollback or installing the matching CLI, Leptron Launcher
 restarts by itself to use the new command. If it cannot, choose **Restart
 Leptron Launcher**. If an update was interrupted, see [INSTALL.md](../INSTALL.md) for recovery.

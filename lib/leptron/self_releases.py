@@ -42,7 +42,7 @@ def inventory():
     managed = bool(program["active"] and current == leptron.__version__)
     return {"running_version": leptron.__version__, "program": program["program"],
             "mode": program["mode"], "managed": managed, "active_version": current,
-            "previous_version": previous}
+            "previous_version": previous, "command_state": installation.command_state()["state"]}
 
 
 def status():
