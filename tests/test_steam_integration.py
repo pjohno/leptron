@@ -359,6 +359,32 @@ class SteamIntegration(SteamHome):
         self.assertEqual(code, 0, err)
         self.assertIn("Removed \"Example Game\"", out)
 
+    def test_checked_add_replaces_the_tool_steam_keeps_after_its_own_removal(self):
+        from leptron import steam_shortcuts as shortcuts
+
+        def command(*args, expected=0):
+            code, out, err = self.main("steam", *args, "--json")
+            self.assertEqual(code, expected, out + err)
+            return json.loads(out)
+
+        args = ["add", "com.example.game", "--no-artwork", "--runtime", self.runtimes[0]["root"]]
+        path = self.user / "config/shortcuts.vdf"
+        app = command(*args, "--expect", command(*args, "--dry-run")["digest"])["appid"]
+        registered = path.read_bytes()
+        # "Remove from Steam" in Steam drops the shortcut and keeps the tool.
+        path.write_bytes(b"\x00shortcuts\x00\x08\x08")
+        config = self.steam / "config/config.vdf"
+        config.write_text(shortcuts.with_mapping(config.read_text(), app, "lepton_removed"))
+        preview = command(*args, "--dry-run")
+        self.assertEqual(command(*args, "--expect", preview["digest"])["appid"], app)
+        self.assertEqual(shortcuts.assignments(self.steam)[app], self.runtimes[0]["tool_id"])
+        self.assertEqual(config.read_text().count('"{}"'.format(app)), 1)
+        # The same AppID in an account's shortcuts, or unreadable shortcuts: not a leftover.
+        path.write_bytes(registered)
+        self.assertFalse(shortcuts.reusable_assignment(self.steam, app))
+        path.write_bytes(b"broken")
+        self.assertFalse(shortcuts.reusable_assignment(self.steam, app))
+
     def test_checked_shortcut_changes_bind_steam_files_and_runtime(self):
         def command(*args, expected=0):
             code, out, err = self.main("steam", *args, "--json")

@@ -9,6 +9,8 @@ First public release of Leptron: the `leptron` command-line tool and the Leptron
 AppImage, both version 0.1.0. Library apps need Lepton Runtime 0.5.0 or later; an older Runtime
 (v0.4.x) can be installed and removed for Steam games. Changes since 0.1.0-dev.24:
 
+- **Add to Steam** in Leptron Launcher works again after an app's shortcut was removed in Steam
+  itself. Steam keeps the removed shortcut's Runtime setting, which Leptron refused to replace.
 - `runtime remove` no longer refuses a Runtime that fails its checks: with a Runtime of interface
   1.12 the removal plan warns instead, and app data outside the Runtime's folder is kept.
 - Install an older Lepton Runtime (v0.4.4) with `runtime install` or the Launcher. It is listed as

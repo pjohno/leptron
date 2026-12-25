@@ -1668,7 +1668,7 @@ def steam_add(args):
                   "reused_compatdata": details["reused_compatdata"], "target": str(target)}
         if chosen and args.runtime:
             if args.dry_run or getattr(args, "expect", None) is not None:
-                if details["appid"] in shortcuts.assignments(root):
+                if not shortcuts.reusable_assignment(root, details["appid"]):
                     raise transactions.Refusal("appid-collision",
                         "Steam already has a compatibility setting for this AppID. Nothing was changed.")
             result.update(revision=config["revision"])

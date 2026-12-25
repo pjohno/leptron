@@ -587,6 +587,23 @@ def lepton_tool(tool_id):
     return isinstance(tool_id, str) and tool_id.startswith("lepton_")
 
 
+def reusable_assignment(steam, app):
+    """Whether adding the shortcut APP may set its Lepton Runtime: Steam has
+    no setting for it, or only the one it keeps after the person removes a
+    Lepton shortcut in Steam itself. False when any account's shortcut has
+    this AppID, or an account's shortcuts cannot be read."""
+    tools = assignments(steam)
+    if app not in tools:
+        return True
+    if not lepton_tool(tools[app]):
+        return False
+    try:
+        return not any(isinstance(entry, dict) and entry.get("appid") == app
+                       for user, _ in users(steam) for entry in shortcuts_of(user)[2].values())
+    except (OSError, ValueError, UnicodeError):
+        return False
+
+
 def listing(steam, targets, everything=False):
     """Shortcuts whose target is one of TARGETS {path: package}, for every
     account: [{kind, package, user, account, appid, name, tool, target}],
