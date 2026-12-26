@@ -185,7 +185,7 @@ changes. Never automatically retry.
   - **Artwork.** `steam add` also gives the shortcut artwork made from the
     app's icon: the icon, a logo, a portrait cover, a horizontal cover with
     the app's name and a phone (the app's own TV banner when it has one) and
-    a hero image with the phone. `--no-artwork` skips it, and
+    a hero image with the phone and a computer. `--no-artwork` skips it, and
     `--artwork KIND=FILE` (portrait, horizontal, hero, logo or icon; PNG,
     JPEG or ICO as Steam takes them) uses your own image. Artwork comes from
     `.apk` and `.apkm` files; an app without an icon Leptron can read gets a

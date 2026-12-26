@@ -23,7 +23,7 @@ def display_title(name):
 
 def label(folder, title, colours, banner=None):
     """Name the portrait, logo and wide cover, and add the phone to the wide
-    cover and hero. The app's own TV BANNER stays as it is. Keep the original
+    cover, and it and a computer to the hero. The app's own TV BANNER stays as it is. Keep the original
     images if the desktop lacks Pango/Cairo."""
     try:
         lib = c.CDLL("libpangocairo-1.0.so.0")

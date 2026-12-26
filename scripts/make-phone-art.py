@@ -31,6 +31,7 @@ SCALE, CORNER, SIZE = 1.22, (244, 24), (720, 610)
 W,H,R=300,620,46
 U,V=(.955,.235),(-.262,.965)      # the phone's own right and down, on the picture
 D=(25,8)                          # towards its back
+LINES=True                        # the grid on the screen; make-hero-art.py draws its own
 def surf(w,h): return cairo.ImageSurface(cairo.FORMAT_ARGB32,int(w),int(h))
 def rr(c,x,y,w,h,r):
     c.new_sub_path()
@@ -76,6 +77,12 @@ def logo(path,a,b,pad=4):
     return f
 LE=logo(sys.argv[1],"#f4fffa","#bfeedd",3); LO=logo(sys.argv[2],"#22345c","#0a1530",3); LT=logo(sys.argv[3],"#ffe9d9","#ffb38a",3)
 GRID=[[LE,music,LO,gallery],[camera,LT,weather,chat],[maps,game,video,mail],[],[],[gallery,mail,LE,camera],[clock,chat,notes,files]]
+def grid(c,ax,ay,half):
+    c.save(); c.rectangle(0,0,W,H); rr(c,ax-half,ay-half,2*half,2*half,half*.45); c.set_fill_rule(cairo.FILL_RULE_EVEN_ODD); c.clip()
+    c.set_line_width(1.1); c.set_source(lin(0,215,0,300,(0,"#99ffff",0),(1,"#99ffff",.34)))
+    for i in range(-20,40):
+        poly(c,(ax+15*i+7.5,200),(ax+15*i+7.5,H)); c.stroke(); poly(c,(0,ay+15*i+7.5),(W,ay+15*i+7.5)); c.stroke()
+    c.restore()
 def phone(k, U=U, V=V, D=D):
     """The phone (no app icon) at K pixels a unit, and where its corner is."""
     ox,oy=H*.262+30,30
@@ -114,12 +121,7 @@ def phone(k, U=U, V=V, D=D):
     for i in range(4): c.rectangle(226+4*i,28-2.4*i,2.6,2+2.4*i)
     c.fill(); rr(c,W/2-30,16,60,16,8); c.set_source_rgb(0,0,0); c.fill()
     # a faint grid shows the pull; none under the icon
-    (ax,ay),half=PULL["at"],PULL["half"]
-    c.save(); c.rectangle(0,0,W,H); rr(c,ax-half,ay-half,2*half,2*half,half*.45); c.set_fill_rule(cairo.FILL_RULE_EVEN_ODD); c.clip()
-    c.set_line_width(1.1); c.set_source(lin(0,215,0,300,(0,"#99ffff",0),(1,"#99ffff",.34)))
-    for i in range(-20,40):
-        poly(c,(ax+15*i+7.5,200),(ax+15*i+7.5,H)); c.stroke(); poly(c,(0,ay+15*i+7.5),(W,ay+15*i+7.5)); c.stroke()
-    c.restore()
+    if LINES: grid(c,*PULL["at"],PULL["half"])
     for j,row in enumerate(GRID):
         for i,f in enumerate(row): c.save(); c.translate(26+66*i,50+72*j); rr(c,1,3,50,50,12); c.set_source_rgba(0,0,0,.28); c.fill(); f(c); c.restore()
     poly(c,(120,0),(215,0),(40,H),(-90,H)); c.close_path(); c.set_source(lin(0,0,0,H*.75,(0,"#ffffff",.17),(1,"#ffffff",0))); c.fill()
@@ -160,11 +162,16 @@ def tosurf(a):
     b=(np.dstack([a[...,2]*a[...,3],a[...,1]*a[...,3],a[...,0]*a[...,3],a[...,3]])*255+.5).astype(np.uint8)
     return cairo.ImageSurface.create_for_data(bytearray(b.tobytes()),cairo.FORMAT_ARGB32,a.shape[1],a.shape[0])
 
-if __name__ == "__main__":
+def picture():
+    """The phone as phone.png has it."""
     k, q, (w, h), (cx, cy) = SCALE, 3, SIZE, CORNER
     out = surf(w, h)
     c = cairo.Context(out)
     body, (ox, oy) = phone(k * 2)
     image(c, body, cx - ox * k, cy - oy * k, body.get_width() / 2, body.get_height() / 2)
     image(c, tosurf(sheet(flat(4), 4, w * q, h * q, cx * q, cy * q, k * q, **PULL)), 0, 0, w, h)
-    out.write_to_png(sys.argv[4])
+    return out
+
+
+if __name__ == "__main__":
+    picture().write_to_png(sys.argv[4])

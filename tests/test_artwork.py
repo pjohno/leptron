@@ -159,7 +159,7 @@ class Extractor(HomeTestCase):
     def test_the_wide_cover_and_hero_show_the_phone(self):
         plain, named, report = self.named("png.apk")
         self.assertFalse(report["banner"])
-        for file, size, left in (("horizontal.png", (920, 430), 540), ("hero.png", (1920, 620), 1200)):
+        for file, size, left in (("horizontal.png", (920, 430), 540), ("hero.png", (1920, 620), 600)):
             width, height, rows = png_pixels(named / file)
             before = png_pixels(plain / file)[2]
             self.assertEqual((width, height), size)
@@ -169,6 +169,36 @@ class Extractor(HomeTestCase):
             else:
                 self.assertTrue(any((255, 255, 255, 255) in row[240:540] for row in rows), "the name")
                 self.assertTrue(close(rows[5][5], before[5][5]), "the same background")
+
+    def test_the_monitor_runs_the_app(self):
+        """A tile fills the screen; a loose shape stands on the lit one."""
+        import ctypes
+        from contextlib import ExitStack
+        from leptron import artwork_phone as phone
+        try:
+            lib = ctypes.CDLL("libpangocairo-1.0.so.0")
+        except OSError:
+            self.skipTest("no Pango/Cairo")
+        red = (255, 0, 0, 255)
+        for name, box, filled, corner in (("tile", (8, 0, 48, 64), 1, red), ("bar", (28, 0, 8, 64), 1, red),
+                                          ("cross", (0, 0, 64, 64), .23, (0, 0, 0, 0))):
+            with self.subTest(name), ExitStack() as stack:
+                cairo = phone.Cairo(lib, stack)
+                icon, out = cairo.new(64, 64), cairo.new(1920, 620)
+                cr = cairo.context(icon)
+                cairo("set_source_rgba", cr, 1.0, 0.0, 0.0, 1.0)
+                for part in ((0, 28, 64, 8), (28, 0, 8, 64)) if name == "cross" else (box,):
+                    cairo("rectangle", cr, *map(float, part))
+                cairo("fill", cr)
+                found = cairo.bounds(icon)
+                self.assertEqual(found[:4], box)
+                self.assertAlmostEqual(found[4], filled, 2)
+                phone.run(cairo, cairo.context(out), icon)
+                cairo.save(out, self.work / "monitor.png")
+                rows = png_pixels(self.work / "monitor.png")[2]
+                self.assertEqual(rows[328][948], red)
+                self.assertEqual(rows[230][825], corner)
+                self.assertEqual(rows[328][790], (0, 0, 0, 0), "nothing beside the screen")
 
     def test_python_rendering_is_cached_and_reads_apkm(self):
         from leptron import artwork

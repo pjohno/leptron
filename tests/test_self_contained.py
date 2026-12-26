@@ -73,8 +73,8 @@ class SelfContained(unittest.TestCase):
                 allowed |= {"appimage"}  # Reuses that driver.
             if path == ROOT / "gui/appimage/sources.py":
                 allowed |= {"lzma"}  # Maintainer tool: writes the release's .tar.xz source archive.
-            if path == ROOT / "scripts/make-phone-art.py":
-                allowed |= {"cairo", "gi", "math", "numpy", "PIL", "random"}  # Maintainer tool: draws phone.png.
+            if path in (ROOT / "scripts/make-phone-art.py", ROOT / "scripts/make-hero-art.py"):
+                allowed |= {"cairo", "gi", "math", "numpy", "PIL", "random"}  # Maintainer tools: draw the pictures.
             if path.relative_to(ROOT).parts[0] == "gui" or path.is_relative_to(ROOT / "tests/gui"):
                 allowed |= {"PySide6", "leptron_gui"}
             for node in ast.walk(tree):
