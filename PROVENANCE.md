@@ -87,6 +87,9 @@ from this list.
 | `lib/leptron/menu.py` | Original desktop menu integration. The legacy receipt format, identity and Desktop Entry quoting follow Lepton's `compat_tool/tools/lepton_menu.py` at 6e54b77. | MIT, The Leptron contributors |
 | `tests/test_menu.py` | Original desktop menu and adoption tests. | MIT, The Leptron contributors |
 | `tests/test_artwork.py` | Original artwork renderer and Steam artwork tests. | MIT, The Leptron contributors |
+| `lib/leptron/artwork_phone.py` | Original: places the phone and the app's icon on generated Steam covers. | MIT, The Leptron contributors |
+| `scripts/make-phone-art.py` | Original maintainer tool that draws `phone.png`. Not shipped. | MIT, The Leptron contributors |
+| `lib/leptron/phone.png` | Drawn by `scripts/make-phone-art.py`: original phone and generic app icons, with the Lepton x86_64, Leptron and Leptronator project icons. | MIT, The Leptron contributors |
 | `tests/fixtures/artwork/` | Synthetic resources (solid colours, simple shapes), their generator and build script, and the unsigned APKs aapt2 compiled from them. | MIT, The Leptron contributors |
 | `tests/test_usability.py` | Original completion, output, confirmation and Steam shortcut tests. | MIT, The Leptron contributors |
 | `lib/leptron/library.py` | Original selection logic; uses the pinned format subset below | MIT, The Leptron contributors |

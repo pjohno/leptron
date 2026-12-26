@@ -131,24 +131,44 @@ class Extractor(HomeTestCase):
             with self.assertRaisesRegex(artwork.ArtworkError, "base.apk .*too large"):
                 artwork.unpack_apkm(apkm, self.work / "limited")
 
-    def test_named_artwork_keeps_the_original_icon_and_only_changes_portrait_and_logo(self):
+    def named(self, apk):
         from leptron import artwork
         with mock.patch.dict(os.environ, {"XDG_CACHE_HOME": str(self.home / ".cache")}), \
                 mock.patch("leptron.artwork.helper", built_helper):
-            plain, _ = artwork.render(FIXTURES / "adaptive.apk")
-            named, report = artwork.render(FIXTURES / "adaptive.apk", title="Example Game")
-            self.assertNotEqual(plain, named)
-            if any("Pango/Cairo unavailable" in note for note in report["notes"]):
-                self.skipTest("Pango/Cairo unavailable")
-            for file in ("icon.png", "horizontal.png", "hero.png"):
-                self.assertEqual((plain / file).read_bytes(), (named / file).read_bytes())
-            self.assertEqual(artwork.png_size(named / "portrait.png"), (600, 900))
-            self.assertNotEqual((plain / "portrait.png").read_bytes(), (named / "portrait.png").read_bytes())
-            width, height, rows = png_pixels(named / "logo.png")
-            self.assertGreater(width, 400)
-            self.assertEqual(height, 400)
-            self.assertTrue(any((255, 255, 255, 255) in row[400:] for row in rows))
-            self.assertEqual([row[:400] for row in rows], png_pixels(plain / "logo.png")[2])
+            plain, _ = artwork.render(FIXTURES / apk)
+            named, report = artwork.render(FIXTURES / apk, title="Example Game")
+        self.assertNotEqual(plain, named)
+        if any("Pango/Cairo unavailable" in note for note in report["notes"]):
+            self.skipTest("Pango/Cairo unavailable")
+        return plain, named, report
+
+    def test_named_artwork_keeps_the_original_icon_and_the_apps_own_banner(self):
+        from leptron import artwork
+        plain, named, report = self.named("adaptive.apk")
+        self.assertTrue(report["banner"])
+        for file in ("icon.png", "horizontal.png"):
+            self.assertEqual((plain / file).read_bytes(), (named / file).read_bytes())
+        self.assertEqual(artwork.png_size(named / "portrait.png"), (600, 900))
+        self.assertNotEqual((plain / "portrait.png").read_bytes(), (named / "portrait.png").read_bytes())
+        width, height, rows = png_pixels(named / "logo.png")
+        self.assertGreater(width, 400)
+        self.assertEqual(height, 400)
+        self.assertTrue(any((255, 255, 255, 255) in row[400:] for row in rows))
+        self.assertEqual([row[:400] for row in rows], png_pixels(plain / "logo.png")[2])
+
+    def test_the_wide_cover_and_hero_show_the_phone(self):
+        plain, named, report = self.named("png.apk")
+        self.assertFalse(report["banner"])
+        for file, size, left in (("horizontal.png", (920, 430), 540), ("hero.png", (1920, 620), 1200)):
+            width, height, rows = png_pixels(named / file)
+            before = png_pixels(plain / file)[2]
+            self.assertEqual((width, height), size)
+            self.assertNotEqual([row[left:] for row in rows], [row[left:] for row in before])
+            if file == "hero.png":  # Steam puts the logo, with the name, on the left
+                self.assertEqual([row[:left] for row in rows], [row[:left] for row in before])
+            else:
+                self.assertTrue(any((255, 255, 255, 255) in row[240:540] for row in rows), "the name")
+                self.assertTrue(close(rows[5][5], before[5][5]), "the same background")
 
     def test_python_rendering_is_cached_and_reads_apkm(self):
         from leptron import artwork

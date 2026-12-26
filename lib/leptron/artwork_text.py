@@ -6,6 +6,8 @@ from contextlib import ExitStack
 import ctypes as c
 import os
 
+from leptron import artwork_phone
+
 
 def display_title(name):
     """Fit 20 characters including dots and break at the most balanced space."""
@@ -19,8 +21,10 @@ def display_title(name):
     return title[:split] + "\n" + title[split + 1:]
 
 
-def label(folder, title):
-    """Keep both original images if the desktop lacks Pango/Cairo."""
+def label(folder, title, colours, banner=None):
+    """Name the portrait, logo and wide cover, and add the phone to the wide
+    cover and hero. The app's own TV BANNER stays as it is. Keep the original
+    images if the desktop lacks Pango/Cairo."""
     try:
         lib = c.CDLL("libpangocairo-1.0.so.0")
     except OSError:
@@ -33,7 +37,7 @@ def label(folder, title):
         func.restype, func.argtypes = result, args
         return func
 
-    def draw(filename, portrait):
+    def draw(filename, portrait=False, wide=False):
         path = folder / filename
         with ExitStack() as stack:
             destroy = bind("cairo_surface_destroy", None, ptr)
@@ -43,7 +47,7 @@ def label(folder, title):
                 raise ValueError("Cannot open generated " + filename)
             # The portrait stays 600 x 900. Extend the transparent logo to
             # the right of its original 400 x 400 icon, trimming unused space.
-            width, height = (532, 196) if portrait else (800, 360)
+            width, height = (532, 196) if portrait else (310, 170) if wide else (800, 360)
             layout = bind("pango_layout_new", ptr, ptr)
             fontmap = bind("pango_cairo_font_map_get_default", ptr)()
             context = bind("pango_font_map_create_context", ptr, ptr)(fontmap)
@@ -61,7 +65,7 @@ def label(folder, title):
             w, h = integer(), integer()
             # Measure unwrapped lines. Shrink wide words without introducing
             # another line or changing the chosen break.
-            pixels = 48 if portrait else 100
+            pixels = 48 if portrait else 66 if wide else 100
             while True:
                 size(font, pixels * 1024)
                 apply(text, font)
@@ -76,21 +80,32 @@ def label(folder, title):
                 bind("pango_layout_set_width", None, ptr, integer)(text, width * 1024)
 
             canvas = image
-            if not portrait:
+            if not (portrait or wide):
                 canvas = bind("cairo_image_surface_create", ptr, integer, integer, integer)(0, 464 + w.value, 400)
                 stack.callback(destroy, canvas)
             cr = bind("cairo_create", ptr, ptr)(canvas)
             stack.callback(bind("cairo_destroy", None, ptr), cr)
-            if not portrait:
+            if not (portrait or wide):
                 bind("cairo_set_source_surface", None, ptr, ptr, number, number)(cr, image, 0, 0)
                 bind("cairo_paint", None, ptr)(cr)
-            bind("cairo_set_source_rgb", None, ptr, number, number, number)(cr, 1, 1, 1)
-            bind("cairo_move_to", None, ptr, number, number)(
-                cr, 34 if portrait else 432, 670 if portrait else (400 - h.value) / 2)
-            bind("pango_cairo_show_layout", None, ptr, ptr)(cr, text)
+            left, top = ((34, 670) if portrait else (240, 125 - h.value / 2) if wide
+                         else (432, (400 - h.value) / 2))
+            colour = bind("cairo_set_source_rgba", None, ptr, number, number, number, number)
+            move = bind("cairo_move_to", None, ptr, number, number)
+            show = bind("pango_cairo_show_layout", None, ptr, ptr)
+            if wide:  # a shadow, for pale backgrounds
+                colour(cr, 0, 0, 0, .45)
+                move(cr, left + 2, top + 3)
+                show(cr, text)
+            colour(cr, 1, 1, 1, 1)
+            move(cr, left, top)
+            show(cr, text)
             if bind("cairo_surface_write_to_png", integer, ptr, string)(canvas, os.fsencode(path)):
                 raise OSError("Cannot write generated " + filename)
 
-    draw("portrait.png", True)
-    draw("logo.png", False)
+    draw("portrait.png", portrait=True)
+    draw("logo.png")
+    artwork_phone.decorate(lib, folder, colours, banner)
+    if not banner:
+        draw("horizontal.png", wide=True)
     return True

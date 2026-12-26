@@ -3,7 +3,7 @@
 """Steam artwork for Lepton shortcuts.
 
 The bundled APK reader renders the app's icon and generated covers (the icon
-on a two-colour gradient, no text). Results are cached by the APK's and the
+on a two-colour gradient); Leptron adds the app's name and a phone. Results are cached by the APK's and the
 reader's sha256. Leptron records the sha256 of every file it puts in Steam's
 grid folder and only ever replaces or removes those: artwork that someone
 else put there is left alone and reported.
@@ -136,7 +136,7 @@ def render(source, refresh=False, title=None):
     from leptron import artwork_text
     title = artwork_text.display_title(title)
     if title:
-        key += "-title1-" + sha256_bytes(title.encode("utf-8"))[:24]
+        key += "-title2-" + sha256_bytes(title.encode("utf-8"))[:24]
     folder = cache_root() / key
     if refresh and folder.is_dir():
         shutil.rmtree(str(folder))
@@ -173,7 +173,7 @@ def render(source, refresh=False, title=None):
                 if png_size(out / name) != size:
                     raise ArtworkError("The rendered {} is not a {}x{} PNG.".format(name, *size))
             if title:
-                if not artwork_text.label(out, title):
+                if not artwork_text.label(out, title, report["colors"], report.get("banner")):
                     report.setdefault("notes", []).append("Pango/Cairo unavailable, generated artwork without names.")
             (out / "report.json").write_text(json.dumps(report, sort_keys=True) + "\n", encoding="utf-8")
             try:

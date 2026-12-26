@@ -11,6 +11,9 @@ AppImage, both version 0.1.0. Library apps need Lepton Runtime 0.5.0 or later; a
 
 - **Add to Steam** in Leptron Launcher works again after an app's shortcut was removed in Steam
   itself. Steam keeps the removed shortcut's Runtime setting, which Leptron refused to replace.
+- Generated Steam artwork: the wide cover shows the app's icon, name and a phone with the icon pulled
+  out of its screen; the hero shows the phone. Your own images and an app's TV banner still come first.
+  Renew existing shortcuts with `leptron steam artwork APP`.
 - `runtime remove` no longer refuses a Runtime that fails its checks: with a Runtime of interface
   1.12 the removal plan warns instead, and app data outside the Runtime's folder is kept.
 - Install an older Lepton Runtime (v0.4.4) with `runtime install` or the Launcher. It is listed as

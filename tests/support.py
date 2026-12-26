@@ -96,7 +96,7 @@ def built_helper():
 
 
 def png_pixels(path):
-    """(width, height, rows of (r, g, b, a)) of an 8-bit RGBA PNG."""
+    """(width, height, rows of (r, g, b, a)) of an 8-bit RGB or RGBA PNG."""
     import struct
     import zlib
     data = Path(path).read_bytes()
@@ -107,16 +107,17 @@ def png_pixels(path):
         chunks.setdefault(kind, []).append(data[pos + 8:pos + 8 + length])
         pos += 12 + length
     width, height, depth, colour, _, _, interlace = struct.unpack(">IIBBBBB", chunks[b"IHDR"][0])
-    assert (depth, colour, interlace) == (8, 6, 0), "tests read 8-bit RGBA PNGs only"
+    assert (depth, interlace) == (8, 0) and colour in (2, 6), "tests read 8-bit RGB and RGBA PNGs only"
+    size = 4 if colour == 6 else 3
     raw = zlib.decompress(b"".join(chunks[b"IDAT"]))
-    stride, rows, previous = width * 4, [], bytearray(width * 4)
+    stride, rows, previous = width * size, [], bytearray(width * size)
     for y in range(height):
         kind = raw[y * (stride + 1)]
         line = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
         for x in range(stride):
-            a = line[x - 4] if x >= 4 else 0
+            a = line[x - size] if x >= size else 0
             b = previous[x]
-            c = previous[x - 4] if x >= 4 else 0
+            c = previous[x - size] if x >= size else 0
             if kind == 1:
                 line[x] = (line[x] + a) & 255
             elif kind == 2:
@@ -127,7 +128,7 @@ def png_pixels(path):
                 p = a + b - c
                 pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
                 line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
-        rows.append([tuple(line[i:i + 4]) for i in range(0, stride, 4)])
+        rows.append([tuple(line[i:i + size]) + (255,) * (4 - size) for i in range(0, stride, size)])
         previous = line
     return width, height, rows
 

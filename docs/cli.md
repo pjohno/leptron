@@ -183,9 +183,9 @@ changes. Never automatically retry.
     the AppID, name, artwork and data stay. `runtime use R --app APP` offers
     to do the same.
   - **Artwork.** `steam add` also gives the shortcut artwork made from the
-    app's icon: the icon, a logo, portrait and horizontal covers (the icon on
-    a background in the icon's own colours, no text; a TV banner when the app
-    has one) and a hero image. `--no-artwork` skips it, and
+    app's icon: the icon, a logo, a portrait cover, a horizontal cover with
+    the app's name and a phone (the app's own TV banner when it has one) and
+    a hero image with the phone. `--no-artwork` skips it, and
     `--artwork KIND=FILE` (portrait, horizontal, hero, logo or icon; PNG,
     JPEG or ICO as Steam takes them) uses your own image. Artwork comes from
     `.apk` and `.apkm` files; an app without an icon Leptron can read gets a
