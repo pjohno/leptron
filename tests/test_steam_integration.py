@@ -206,7 +206,7 @@ class SteamIntegration(SteamHome):
         with mock.patch("leptron.runtime.call", call), mock.patch("leptron.runtime.describe", ok), \
                 mock.patch("leptron.runtime.verify", ok), mock.patch("leptron.discovery.trust_problem",
                                                                        lambda path: None), \
-                mock.patch("leptron.application.profile_google_apps", lambda *a, **k: None):
+                mock.patch("leptron.application.profile_kind", lambda *a, **k: None):
             code, out, err = self.main("--json", "runtime", "remove", gone["root"], "--dry-run")
             self.assertEqual(code, 0, out + err)
             preview = json.loads(out)
@@ -235,6 +235,21 @@ class SteamIntegration(SteamHome):
                          kept["tool_id"])
         self.assertEqual(settings.new_apps_runtime()["path"], kept["root"])
         self.assertEqual(sum("--yes" in args for args in calls), 1)
+
+    def test_removal_never_moves_apps_to_the_other_type(self):
+        from leptron import application
+        from steam_home import runtime_entry
+        gone, tv = self.runtimes[0], runtime_entry("0.6.0")
+        tv["describe"]["form_factor"] = tv["form_factor"] = "tv"
+        for entry in (gone, tv):
+            entry.update(duplicate=False, path=entry["root"], display_name=entry["tool_id"])
+        found = {"runtimes": [gone, tv]}
+        self.prefer("0.5.0-dev.41")
+        with mock.patch("leptron.application.profile_kind", lambda *a, **k: None):
+            left = application.removal_switches(gone["root"], gone["describe"], found, None)
+            moved = application.removal_switches(gone["root"], gone["describe"], found, "tv-0.6.0")
+        self.assertEqual([app["to"] for app in left["apps"]], [None])
+        self.assertEqual([(app["to"], app["to_version"]) for app in moved["apps"]], [(tv["root"], "tv-0.6.0")])
 
     def test_removal_leaves_apps_and_shortcuts_unless_asked_to_switch(self):
         # Interface 1.11: the person may remove a Runtime that apps and
@@ -271,7 +286,7 @@ class SteamIntegration(SteamHome):
         with mock.patch("leptron.runtime.call", call), mock.patch("leptron.runtime.describe", ok), \
                 mock.patch("leptron.runtime.verify", ok), mock.patch("leptron.discovery.trust_problem",
                                                                        lambda path: None), \
-                mock.patch("leptron.application.profile_google_apps", lambda *a, **k: None):
+                mock.patch("leptron.application.profile_kind", lambda *a, **k: None):
             code, out, err = self.main("--json", "runtime", "remove", gone["root"], "--dry-run")
             self.assertEqual(code, 0, out + err)
             preview = json.loads(out)

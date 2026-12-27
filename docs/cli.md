@@ -16,6 +16,7 @@ leptron runtime check R [--timeout SECONDS] [--json]
 leptron runtime available [--prereleases] [--json]
 leptron runtime install VERSION|FILE [--steam | --standalone] [--reinstall] [--yes]
                         [--accept-unsigned] [--dry-run] [--json]
+leptron runtime install --tv [VERSION] [the same options]
 leptron runtime install VERSION (--steam | --standalone) (--prepare | --yes --expect DIGEST) --json
 leptron runtime remove R [--switch-to R2] (--dry-run | --yes --expect DIGEST) --json
 leptron runtime update [R] [--steam | --standalone] [--yes] [--accept-unsigned] [--dry-run] [--json]
@@ -33,6 +34,13 @@ of a prerelease version after the dash (`dev.41` for `0.5.0-dev.41`), its name
 name that fits more than one Runtime is refused (`ambiguous`) with the
 candidates; one that fits none is refused (`unknown-runtime`).
 
+**Android TV Runtimes** have the same version numbers as standard ones, so
+their names start with `tv-`: `tv-0.5.1` (or `tv-v0.5.1`, or `tv-dev.41`). A
+version without `tv-` always means the standard Runtime. Leptron treats the two
+as different kinds: neither is an update of the other, and an app whose data
+was made with one is not started with the other (`profile-form-factor`) until
+its App Profile is deleted.
+
 - `runtime list` shows the usable Lepton Runtimes Leptron finds (see
   [layout.md](layout.md)), newest first: version, Android System, ARM64
   Translator and place. `--all` adds older Runtimes and those needing
@@ -46,10 +54,13 @@ candidates; one that fits none is refused (`unknown-runtime`).
 - `runtime available` lists the published Lepton Runtime releases, newest
   first, with the date and whether each is a prerelease, signed, or already
   installed. Prereleases are shown with `--prereleases`, or while no stable
-  release exists. It reads GitHub's release list and downloads nothing.
+  release exists. Android TV releases are listed too, as `tv-VERSION`; with
+  `--json` they are in `tv_releases`, apart from `releases`. It reads GitHub's release list and downloads nothing.
 - `runtime install` installs a Lepton Runtime **beside** the ones already
   installed, from a published release (`VERSION`) or a bundle file
   (`NAME.tar.gz` with `NAME.install.sh` and `NAME.tar.gz.sha256` beside it).
+  `--tv` installs the newest Android TV release, `--tv 0.5.1` or `tv-0.5.1` a
+  specific one; a bundle file needs no option.
   Leptron verifies the bundle (see below), then runs the bundle's own
   installer with `--runtime-only`: Leptron itself never extracts, registers or
   sets up a Runtime. It goes into Steam's compatibility tools folder when
@@ -67,7 +78,8 @@ candidates; one that fits none is refused (`unknown-runtime`).
   holding saved app profiles is kept beside it, and a failure restores the
   installed copy.
 - `runtime update` installs the newest published release newer than R
-  (default: the newest installed Lepton Runtime) beside it. R stays installed
+  (default: the newest installed Lepton Runtime, standard if there is one)
+  beside it. An Android TV Runtime gets Android TV releases only. R stays installed
   and apps keep the Lepton Runtime they use. A stable Runtime is offered
   stable releases only, while one exists.
 - `runtime use` shows the Lepton Runtime that new apps use. `use R

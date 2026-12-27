@@ -3,6 +3,13 @@
 Leptron uses semantic versioning. Builds before the first release are
 `0.1.0-dev.N`.
 
+## Unreleased
+
+- Android TV Runtimes: `runtime install --tv` installs the newest one, `tv-0.5.1` names a specific
+  one, and **Download official runtimes** in Leptron Launcher has a **Type** choice. Leptron keeps
+  them apart from standard Runtimes of the same version: separate updates, and an app's data stays
+  with the type that made it. Needs published Android TV releases, or a bundle file.
+
 ## 0.1.0
 
 First public release of Leptron: the `leptron` command-line tool and the Leptron Launcher

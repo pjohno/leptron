@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QPushButton, QWidget
 
 from .client import LIMIT, Query, decode
-from .runtimes import location
+from .runtimes import location, named
 
 
 class Play(QWidget):
@@ -209,10 +209,13 @@ class Play(QWidget):
             for entry in data["runtimes"]:
                 token = entry.get("launch_token")
                 checked = entry.get("app_profile") or {}
-                if not token and checked.get("reason") == "profile-google-apps":
+                other = {"profile-google-apps": "other Google apps",
+                         "profile-form-factor": "other type"}.get(checked.get("reason"))
+                if not token and other:
                     # Shown but not selectable: the app's data was made with
-                    # the other kind of Runtime (with or without Google apps).
-                    self.runtimes.addItem(f'{entry["version"]} · {location(entry["place"])} · other Google apps', None)
+                    # the other kind of Runtime (standard or Android TV, with
+                    # or without Google apps).
+                    self.runtimes.addItem(f'{named(entry)} · {location(entry["place"])} · {other}', None)
                     item = self.runtimes.model().item(self.runtimes.count() - 1)
                     if item is not None:
                         item.setEnabled(False)
@@ -234,7 +237,7 @@ class Play(QWidget):
                         " · needs migration" if checked.get("reason") == "migration-required" else
                         " · needs attention")
                 google_label = " · Google apps" if desc.get("gapps") is True else ""
-                self.runtimes.addItem(f'{entry["version"]} · {location(entry["place"])}{google_label}{note}',
+                self.runtimes.addItem(f'{named(entry)} · {location(entry["place"])}{google_label}{note}',
                                       (entry["root"], token, google))
                 if note:
                     # The Runtime explains this, and offers any migration, when the app starts.

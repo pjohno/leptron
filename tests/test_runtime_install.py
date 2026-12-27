@@ -101,7 +101,8 @@ describe = dict(identity["describe"], root=root)
 with open(os.path.join(root, "behaviour.json"), "w") as out:
     json.dump({"describe": {"json": describe}, "verify": {"json": identity["verify"]}}, out)
 with open(os.path.join(root, "BUNDLE.json"), "w") as out:
-    json.dump({"bundle_id": identity["bundle_id"], "tool_id": tool}, out)
+    json.dump(dict({"bundle_id": identity["bundle_id"], "tool_id": tool},
+                   **({"form_factor": "tv"} if identity.get("tv") else {})), out)
 with open(os.path.join(root, "settings.json"), "w") as out:
     out.write(settings or '{"display": "desktop", "rendering": "software", "schema": 1}\n')
 if layout == "steam":
@@ -141,11 +142,18 @@ class Installs(HomeTestCase):
         return {"tool_id": tool_id, "bundle_id": version, "image_id": image, "base_id": base,
                 "describe": describe, "verify": VERIFY}
 
+    def tv(self, version="v0.5.0"):
+        identity = self.identity(version, tool_id="lepton_tv_x86_64_" + version.replace(".", "_"),
+                                 image="d" * 64, base="e" * 64)
+        identity["tv"] = True
+        identity["describe"].update(form_factor="tv", display_name="lepton TV " + version)
+        return identity
+
     def bundle(self, folder, identity, name=None):
         """NAME.tar.gz, NAME.install.sh and NAME.tar.gz.sha256 in FOLDER."""
         folder = Path(folder)
         folder.mkdir(parents=True, exist_ok=True)
-        name = name or "lepton-x86_64-" + identity["bundle_id"]
+        name = name or ("lepton-tv-x86_64-" if identity.get("tv") else "lepton-x86_64-") + identity["bundle_id"]
         archive = folder / (name + ".tar.gz")
         installer = folder / (name + ".install.sh")
         archive.write_text(json.dumps(identity))
@@ -158,7 +166,7 @@ class Installs(HomeTestCase):
         """A fake GitHub listing the bundles of IDENTITIES as releases."""
         items, files = [], {}
         for identity in identities:
-            tag = identity["bundle_id"]
+            tag = ("tv-" if identity.get("tv") else "") + identity["bundle_id"]
             folder = self.work / "published" / tag
             archive = self.bundle(folder, identity)
             if signer:
@@ -566,6 +574,78 @@ class Installs(HomeTestCase):
         self.assertIn("Apps using Lepton Runtime 0.5.0 keep it until you choose otherwise.", out)
         self.assertTrue((self.standalone / "lepton_x86_64_v0_5_0").is_dir(), "the older Runtime stays")
         self.assertEqual((self.home / ".config/leptron/config.json").read_text(), config)
+
+    def names(self):
+        code, out, err = self.leptron_in_process("runtime", "list")
+        self.assertEqual(code, 0, err)
+        return [line.split()[0] for line in out.splitlines()[1:]]
+
+    def test_tv_and_standard_of_one_version_live_side_by_side(self):
+        both = (self.identity("v0.5.0"), self.tv("v0.5.0"))
+        self.published(*both)
+        data = self.run_json("runtime", "available")
+        self.assertEqual([r["version"] for r in data["releases"]], ["v0.5.0"])
+        self.assertEqual([r["version"] for r in data["tv_releases"]], ["tv-v0.5.0"])
+        # --tv alone is the newest TV release; a plain version is always standard.
+        data = self.run_json("runtime", "install", "--tv", "--accept-unsigned")
+        self.assertEqual(data["runtime"]["form_factor"], "tv")
+        data = self.run_json("runtime", "available")
+        self.assertFalse(data["releases"][0]["installed"])
+        self.assertTrue(data["tv_releases"][0]["installed"])
+        self.assertEqual(self.run_json("runtime", "info", "0.5.0", check=3)["reason"], "unknown-runtime")
+        data = self.run_json("runtime", "install", "0.5.0", "--accept-unsigned")
+        self.assertEqual(data["runtime"]["form_factor"], "phone")
+        self.assertEqual(self.names(), ["v0.5.0", "tv-v0.5.0"])
+        for wanted in (("tv-0.5.0",), ("0.5.0", "--tv")):
+            data = self.run_json("runtime", "install", *wanted, "--accept-unsigned", check=3)
+            self.assertEqual(data["reason"], "already-installed")
+            self.assertIn("Lepton Runtime tv-0.5.0 is already installed", data["message"])
+        self.assertEqual(self.run_json("runtime", "info", "0.5.0")["runtime"]["form_factor"], "phone")
+        self.assertEqual(self.run_json("runtime", "info", "tv-0.5.0")["runtime"]["form_factor"], "tv")
+        self.run_json("runtime", "use", "tv-0.5.0", "--new-apps")
+        code, out, err = self.leptron_in_process("runtime", "use")
+        self.assertIn("New apps use Lepton Runtime tv-0.5.0", out)
+        code, out, err = self.leptron_in_process("status")
+        self.assertIn("New apps: Lepton Runtime tv-0.5.0", out)
+
+    def test_updates_stay_with_their_kind(self):
+        self.published(self.identity("v0.5.0"), self.tv("v0.5.0"))
+        self.run_json("runtime", "install", "--tv", "--accept-unsigned")
+        # Only TV is installed: it is the default, and gets no standard release.
+        self.published(self.identity("v0.5.1"), self.tv("v0.5.0"))
+        self.assertTrue(self.run_json("runtime", "update")["up_to_date"])
+        self.published(self.identity("v0.5.0"), self.tv("v0.5.0"))
+        self.run_json("runtime", "install", "0.5.0", "--accept-unsigned")
+        self.published(self.identity("v0.5.0"), self.tv("v0.5.1"))
+        self.assertTrue(self.run_json("runtime", "update")["up_to_date"])
+        data = self.run_json("runtime", "update", "tv-0.5.0", "--accept-unsigned")
+        self.assertEqual((data["runtime"]["version"], data["runtime"]["form_factor"]), ("v0.5.1", "tv"))
+        self.assertEqual(data["beside"], "tv-0.5.0")
+
+    def test_tv_usage_errors(self):
+        self.published(self.identity("v0.5.0"))
+        self.assertEqual(self.run_json("runtime", "install", check=3)["reason"], "usage")
+        self.assertEqual(self.run_json("runtime", "install", "a.tar.gz", "--tv", check=3)["reason"], "usage")
+        data = self.run_json("runtime", "install", "--tv", check=3)
+        self.assertEqual((data["reason"], data["message"]),
+                         ("unknown-release", "No Android TV Lepton Runtime is published yet."))
+
+    def test_prepare_signed_tv_install(self):
+        signer = self.signed()
+        self.published(self.identity("v0.5.1"), self.tv("v0.5.1"), signer=signer)
+        args = ("runtime", "install", "tv-v0.5.1", "--standalone")
+        preview = self.run_json(*args, "--prepare")
+        self.assertEqual(preview["plan"]["source"], "tv-v0.5.1")
+        self.assertEqual(preview["plan"]["bundle_id"], "v0.5.1")
+        result = self.run_json(*args, "--yes", "--expect", preview["digest"])
+        self.assertEqual((result["state"], result["runtime"]["form_factor"]), ("installed", "tv"))
+
+    def test_a_tv_runtime_that_says_so_only_in_its_files(self):
+        identity = self.tv()
+        del identity["describe"]["form_factor"]  # made before interface 1.14
+        self.run_json("runtime", "install", self.bundle(self.work / "b", identity), "--accept-unsigned")
+        self.assertEqual(self.names(), ["tv-v0.5.0"])
+        self.run_json("runtime", "info", "tv-0.5.0")
 
     def test_update_with_nothing_installed(self):
         self.published(self.identity("v0.5.0"))

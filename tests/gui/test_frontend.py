@@ -136,6 +136,38 @@ else:
         self.assertEqual(dialog.destination.currentData(), "standalone")
         self.assertEqual(dialog.destination.currentText(), "User")
 
+    def test_android_tv_releases_have_their_own_type(self):
+        from leptron_gui.runtimes import InstallDialog
+        release = dict(version="v1.0.0", signed=True, installed=True, size=42, prerelease=False)
+        tv = dict(release, version="tv-v1.0.0", installed=False)
+        dialog = InstallDialog(None, [release], True, [tv])
+        self.assertFalse(dialog.review.isEnabled())
+        dialog.kind.setCurrentIndex(1)
+        self.assertEqual(dialog.versions.currentText(), "v1.0.0")
+        self.assertEqual(dialog.versions.currentData()["version"], "tv-v1.0.0")
+        self.assertTrue(dialog.review.isEnabled())
+        dialog = InstallDialog(None, [release], True, [])
+        dialog.kind.setCurrentIndex(1)
+        self.assertIn("No Android TV releases", dialog.note.text())
+        self.assertFalse(dialog.review.isEnabled())
+        # An older CLI lists no Android TV releases: no type to choose.
+        self.assertIsNone(InstallDialog(None, [release], True).kind.parent())
+
+    def test_an_android_tv_install_is_confirmed_by_its_own_name(self):
+        from PySide6.QtWidgets import QMessageBox
+        w = self.window(ROOT / "bin/leptron")
+        wait_until(w.refresh.isEnabled)
+        page = w.runtimes
+        page.args, page.phase = ["install", "tv-v1.0.0", "--standalone"], "prepare"
+        plan = dict(root="/a", tool_id="tv", registration=None, trust="signed", reinstall=False, image_id="i",
+                    base_id="b", hashes=dict(a="a" * 64, b="b" * 64), source="tv-v1.0.0", layout="standalone",
+                    release=dict(version="tv-v1.0.0"), bundle_id="v1.0.0")
+        shown = []
+        with unittest.mock.patch.object(QMessageBox, "exec", lambda box: shown.append(box.text())):
+            page.received(dict(status="ok", state="planned", operation="install", plan=plan, digest="a" * 64), "")
+        self.assertEqual(shown, ["Install runtime v1.0.0 (Android TV) (User)?"])
+        self.assertIn("Cancelled", page.message.text())
+
     def test_runtime_refusals_and_preview_identity(self):
         w = self.window(ROOT / "bin/leptron")
         wait_until(w.refresh.isEnabled)
@@ -534,6 +566,20 @@ else:
         self.assertFalse(play.runtimes.model().item(1).isEnabled())
         self.assertIsNone(play.runtimes.itemData(1))
         self.assertEqual(play.runtimes.itemData(1, Qt.ItemDataRole.ToolTipRole), "Delete its App Profile first")
+
+    def test_android_tv_runtimes_are_marked_and_kept_apart(self):
+        page = self.catalogue()
+        play = page.play
+        wait_until(lambda: not play.lookup.busy)
+        app = dict(library=dict(path="/library", id="lib"), revision="one", candidate=None,
+                   package=page.selected, preferred_runtime=None, google_apps=False)
+        rows = [dict(tool_id="t", root="/t", version="v1", place="steam", form_factor="tv", launch_token="1"*64),
+                dict(tool_id="v", root="/v", version="v1", place="steam", form_factor="phone",
+                     app_profile=dict(status="refused", reason="profile-form-factor", message="Other type"))]
+        play.populate(dict(application=app, runtimes=rows), "")
+        self.assertEqual([play.runtimes.itemText(i) for i in range(2)],
+                         ["v1 (Android TV) · Steam", "v1 · Steam · other type"])
+        self.assertFalse(play.runtimes.model().item(1).isEnabled())
 
     def test_play_filters_compatibility_and_saves_the_chosen_runtime(self):
         page = self.catalogue()

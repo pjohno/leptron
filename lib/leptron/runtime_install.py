@@ -65,9 +65,10 @@ def looks_like_file(source):
     return source.endswith(".tar.gz") or os.sep in source or source.startswith((".", "~"))
 
 
-def same_version(entry, version):
+def same_version(entry, version, form_factor="phone"):
     found = releases.parse_version(entry.get("version"))
-    return found is not None and version is not None and found == version
+    return (found is not None and version is not None and found == version
+            and (entry.get("form_factor") or "phone") == form_factor)
 
 
 class Installer:
@@ -137,7 +138,7 @@ def identity_problems(described, status):
 
 def checked_install(source, choice, prepare, yes, expect, transport=None, keys=None):
     """Only signed published releases, always installed alongside existing tools."""
-    if (not choice or not releases.parse_version(source)
+    if (not choice or not releases.parse_name(source)[1]
             or not ((prepare and not yes and expect is None) or
                     (not prepare and yes and expect and re.fullmatch("[a-f0-9]{64}", expect)))):
         raise refused("usage", "Choose a version and layout. Use --prepare, then --yes --expect DIGEST.")
@@ -163,9 +164,10 @@ def checked_plan(plan, status, verified):
     tool = status.get("tool_id")
     root = Path(status.get("root") or "")
     layout = plan["layout"]
+    form_factor, version = releases.parse_name(plan["source"])
     if (status.get("checked_only") is not True or status.get("replaces") is not None
             or status.get("layout") != layout or not steam.TOOL_ID.fullmatch(tool or "")
-            or not same_version({"version": status.get("bundle_id")}, releases.parse_version(plan["source"]))
+            or not same_version({"version": status.get("bundle_id")}, version)
             or not all(re.fullmatch("[a-f0-9]{64}", status.get(k) or "") for k in ("image_id", "base_id"))):
         raise refused("runtime-identity", "The installer did not confirm the requested Runtime identity.")
     current = steam.resolve()
@@ -193,7 +195,7 @@ def checked_plan(plan, status, verified):
                 for path in (*tools.glob("*.vdf"), *tools.glob("*/" + steam.REGISTRATION))):
             raise refused("registration-conflict", "A Steam registration already exists for this Runtime.")
         registration = root / steam.REGISTRATION if layout == "steam" else external
-    if any(row["tool_id"] == tool or same_version(row, releases.parse_version(plan["source"]))
+    if any(row["tool_id"] == tool or same_version(row, version, form_factor)
            for row in discovery.discover()["runtimes"]):
         raise refused("already-installed", "This Runtime version or tool ID is already present.")
     plan.update(registration=str(registration) if registration else None, hashes=verified.sums,
@@ -222,6 +224,7 @@ def checked_result(plan, status, entry, check):
             or any(status.get(k) != plan[k] for k in
                    ("root", "registration", "layout", "bundle_id", "tool_id", "image_id", "base_id"))
             or not entry or entry["state"] != "ready" or entry["duplicate"]
+            or entry["form_factor"] != plan["release"]["form_factor"]
             or entry["place"] != plan["layout"] or (entry["describe"] or {}).get("root") != plan["root"]
             or identity_problems(entry["describe"], status) or not check or check["status"] != "ok"):
         return False
@@ -260,17 +263,18 @@ def install(source, choice=None, reinstall=False, yes=False, accept_unsigned=Fal
             return {"status": "ok", "source": "leptron", "dry_run": True, "plan": plan}
         verified = _verify_file(archive, keys)
     else:
-        version = releases.parse_version(source)
+        form_factor, version = releases.parse_name(source)
         if version is None:
-            raise Stop("refused", "usage", "'{}' is neither a Lepton Runtime version (such as 0.5.0) nor a bundle "
+            raise Stop("refused", "usage", "'{}' is neither a Lepton Runtime version (such as 0.5.0, or tv-0.5.0 "
+                       "for Android TV) nor a bundle "
                        "file (NAME.tar.gz).".format(source))
         if not reinstall:
             present = [e for e in found["runtimes"] if e["state"] in ("ready", "older", "unread")
-                       and same_version(e, version)]
+                       and same_version(e, version, form_factor)]
             if present:
                 raise refused("already-installed", "Lepton Runtime {} is already installed in {}.".format(
-                    str(version).lstrip("v"), present[0]["path"]), runtime_entry=present[0])
-        release = _release(version, transport)
+                    releases.short_name(version, form_factor), present[0]["path"]), runtime_entry=present[0])
+        release = _release(releases.full_name(version, form_factor), transport)
         plan.update(release=release.as_dict(), download=str(paths.downloads_dir() / release.tag))
         if dry_run:
             return {"status": "ok", "source": "leptron", "dry_run": True, "plan": plan}
@@ -307,7 +311,7 @@ def install(source, choice=None, reinstall=False, yes=False, accept_unsigned=Fal
         target = _reinstall_target(preflight)
         plan["replaces"] = target["path"]
         question = ("Reinstall Lepton Runtime {} in {}? Its settings are kept; if anything fails, the installed "
-                    "copy is restored.".format(str(target.get("version") or "").lstrip("v"), target["path"]))
+                    "copy is restored.".format(discovery.short_name(target), target["path"]))
         if not yes and (confirm is None or not confirm(question)):
             raise Stop("confirmation-required", "confirm-reinstall",
                        "Reinstalling replaces the files of {}. Repeat with --yes to confirm.".format(target["path"]),
@@ -358,16 +362,29 @@ def _verify_file(archive, keys):
         raise _release_failure(exc) from None
 
 
-def _release(version, transport):
+def _release(name, transport):
     try:
         found, _ = releases.fetch(transport)
     except releases.ReleaseError as exc:
         raise _release_failure(exc) from None
-    release = releases.find(found, str(version))
+    release = releases.find(found, name)
     if release is None:
         raise refused("unknown-release", "Lepton Runtime {} is not a published release.".format(
-            str(version).lstrip("v")))
+            releases.short_tag(name)))
     return release
+
+
+def newest(form_factor, transport=None):
+    """The name of the newest published release of one kind, stable when there is one."""
+    try:
+        published, _ = releases.fetch(transport)
+    except releases.ReleaseError as exc:
+        raise _release_failure(exc) from None
+    shown = releases.offered(releases.of_kind(published, form_factor))
+    if not shown:
+        raise refused("unknown-release", "No {}Lepton Runtime is published yet.".format(
+            "Android TV " if form_factor == "tv" else ""))
+    return shown[0].tag
 
 
 def _download(release, transport, keys):
@@ -422,7 +439,8 @@ def installed(found):
 
 def update_plan(wanted=None, transport=None):
     """(entry, release or None): the Runtime to update from, and the newest
-    release newer than it."""
+    release of its kind newer than it. An Android TV Runtime is the default
+    only when no standard one is installed."""
     found = discovery.discover()
     if wanted:
         entry, problem = discovery.choose(wanted, found)
@@ -435,10 +453,12 @@ def update_plan(wanted=None, transport=None):
         candidates = installed(found)
         if not candidates:
             raise refused("nothing-installed", "No Lepton Runtime is installed yet.")
+        candidates = [e for e in candidates if e["form_factor"] != "tv"] or candidates
         entry = max(candidates, key=lambda e: releases.parse_version(e["version"]))
     try:
         published, _ = releases.fetch(transport)
     except releases.ReleaseError as exc:
         raise _release_failure(exc) from None
-    return entry, releases.newest_after(published, releases.parse_version(entry["version"]))
+    return entry, releases.newest_after(published, releases.parse_version(entry["version"]),
+                                        entry["form_factor"])
 
