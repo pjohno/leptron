@@ -46,7 +46,13 @@ class Switch(QCheckBox):
     def select(self):
         row = self.page.row
         self.setVisible(bool(row and row["state"] == "ready"))
-        self.setChecked(bool(row and row.get(self.field) is True))
+        checked = bool(row and row.get(self.field) is True)
+        if row and self.field in (row.get("default_switches") or []):
+            # Not saved: the Runtime chosen for the app decides.
+            defaults = self.page.play.launch_defaults()
+            if defaults is not None:
+                checked = defaults.get(self.field) is True
+        self.setChecked(checked)
         self.controls()
 
     def controls(self):
@@ -70,6 +76,7 @@ class Switch(QCheckBox):
             self.page.message.setText(error or data.get("message") or "The setting was not changed.")
         else:
             row[self.field] = data.get(self.field) is True
+            row["default_switches"] = [key for key in row.get("default_switches") or [] if key != self.field]
             self.page.message.setText(self.done[row[self.field]] + " the next time the app starts.")
         if row is self.page.row:
             self.select()
@@ -85,7 +92,8 @@ def media_switch(page, cli):
 def video_switch(page, cli):
     return Switch(page, cli, "Hardware video decoding (experimental)", "Hardware video decoding",
                   "Decodes video on the GPU for apps that play it through Android. Needs a Lepton Runtime "
-                  "with interface 1.13 or later; a Steam launch option for it wins.", "video", "video_hwaccel",
+                  "with interface 1.13 or later; a Steam launch option for it wins. Android TV Runtimes "
+                  "turn it on unless you turn it off here.", "video", "video_hwaccel",
                   {True: "Hardware video decoding is on", False: "Hardware video decoding is off"})
 
 
@@ -94,7 +102,8 @@ def hotplug_switch(page, cli):
                   "Connect and disconnect controllers while the app runs. Android can then read all of this "
                   "computer's input devices, including the keyboard, not just controllers: leave it off unless "
                   "you need it. Needs a Lepton Runtime with interface 1.13 or later; a Steam launch option for "
-                  "it wins.", "hotplug", "gamepad_hotplug",
+                  "it wins. Android TV Runtimes turn it on unless you turn it off here, or your user account "
+                  "can read the keyboard directly.", "hotplug", "gamepad_hotplug",
                   {True: "Controller hotplug is on", False: "Controller hotplug is off"})
 
 

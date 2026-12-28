@@ -408,8 +408,10 @@ def sharing(args):
             if value != config.get("shared_folders", {}):
                 transactions.ensure_selected(chosen)
                 fmt.atomic_json(directory / "config.json", dict(config, shared_folders=value))
+    saved = preference(config)
+    defaults = discovery.launch_defaults(saved.get("path") if isinstance(saved, dict) else None)
     return dict({"package": package, "shared_folders": value, "media_shared": fmt.media_shared(value),
-                 "preferred_runtime": preference(config)}, **fmt.switches(config))
+                 "preferred_runtime": saved}, **fmt.switches(config, defaults))
 
 
 def library_overlap(first, second):

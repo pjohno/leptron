@@ -70,7 +70,9 @@ The list shows the apps in the Library, their versions and their Runtimes.
 
   Both apply the next time the app starts, from the Launcher or from Steam,
   with a Runtime with interface 1.13 or later. A Steam launch option for the
-  same setting wins.
+  same setting wins. Android TV Runtimes turn both on until you turn them off
+  here, except controller hotplug when your user account can read the keyboard
+  directly. The switches show what the selected Runtime does.
 - **Add to Steam** / **Remove from Steam**: exit Steam first. Adding uses the
   selected Runtime and shows the Steam account for you to check. Removing can
   affect several accounts, and keeps the app's data.

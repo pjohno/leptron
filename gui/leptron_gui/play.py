@@ -32,6 +32,7 @@ class Play(QWidget):
         self.saver = Query(cli, "app-runtime-use", self)
         self.saver.completed.connect(self.saved)
         self.preferred_root = None
+        self.defaults = {}
         self.saving = None
         # During a sign-in: the profile's Google device ID, for Google's
         # uncertified-device registration, once Android has made one.
@@ -63,6 +64,7 @@ class Play(QWidget):
         self.sign_in.setVisible(False)
         self.sign_in.clicked.connect(lambda: self.launch(sign_in=True))
         self.runtimes.currentIndexChanged.connect(self.controls)
+        self.runtimes.currentIndexChanged.connect(self.show_defaults)
         self.runtimes.activated.connect(self.choose)
         bar = QHBoxLayout(self)
         bar.setContentsMargins(0, 0, 0, 0)
@@ -129,6 +131,16 @@ class Play(QWidget):
                                       and not self.saving))
         if self.saving:
             self.button.setEnabled(False)
+
+    def launch_defaults(self):
+        """What the chosen Runtime does with switches the app has not saved;
+        None while no Runtime is chosen."""
+        data = self.runtimes.currentData()
+        return self.defaults.get(data[0]) if data else None
+
+    def show_defaults(self):
+        for switch in self.page.switches:
+            switch.select()
 
     def activate(self):
         session = self.active.get(self.page.selected)
@@ -231,6 +243,7 @@ class Play(QWidget):
                     self.preferred_root = entry["root"]
                 if self.choice == (self.page.target, row["package"], entry["root"]):
                     selected = self.runtimes.count()
+                self.defaults[entry["root"]] = entry.get("launch_defaults")
                 desc = entry.get("describe") or {}
                 google = desc.get("gapps") is True and "launch-google-sign-in" in desc.get("capabilities", [])
                 note = ("" if checked.get("status") in (None, "ok", "new") else

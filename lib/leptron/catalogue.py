@@ -6,7 +6,7 @@ from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from leptron import library, library_format as fmt, settings
+from leptron import discovery, library, library_format as fmt, settings
 
 
 class CatalogueError(library.LibraryError):
@@ -121,7 +121,7 @@ def read_entry(root, directory, verify):
                 shares = fmt.share_config(config) or {}
                 entry["shared_folders"] = len(shares.get("custom", []))
                 entry["media_shared"] = fmt.media_shared(shares)
-                entry.update(fmt.switches(config))
+                entry.update(fmt.switches(config, discovery.launch_defaults((entry["preferred_runtime"] or {}).get("path"))))
                 entry["display_metadata"] = {key: display_source(config, key)
                                              for key in ("name", "version_name", "launcher_label")}
             except fmt.Interrupted:

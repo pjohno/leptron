@@ -24,6 +24,7 @@ describe results are cached in $XDG_CACHE_HOME/leptron/runtimes.json, keyed
 by the folder's identity and the size and time of lepton-runtime and
 BUNDLE.json. `check` never uses the cache.
 """
+import grp
 import json
 import os
 from pathlib import Path
@@ -283,6 +284,39 @@ def form_factor(item):
         root = item.get("root") or item.get("path")
         value = (read_json(Path(root) / "BUNDLE.json") or {}).get("form_factor") if root else None
     return "tv" if value == "tv" else "phone"
+
+
+def keyboard_readable(devices="/dev/input", sysfs="/sys/class/input"):
+    """Whether this account can read a keyboard's raw events: the same test as
+    the Runtime's lepton_keyboard_readable, so keep the two alike."""
+    try:
+        if grp.getgrnam("input").gr_gid in {os.getegid(), *os.getgroups()}:
+            return True
+    except KeyError:
+        pass
+    for event in Path(devices).glob("event*"):
+        if not os.access(str(event), os.R_OK):
+            continue
+        try:
+            keys = int((Path(sysfs) / event.name / "device/capabilities/key").read_text().split()[-1], 16)
+        except (OSError, ValueError, IndexError):
+            continue
+        if keys & 0xfffffffe == 0xfffffffe:   # keys 1 to 31: Esc, digits, letters
+            return True
+    return False
+
+
+def launch_defaults(root, described=None):
+    """What the Runtime at ROOT does with a launch switch the app has not
+    saved. Android TV Runtimes turn both on, but not controller hotplug where
+    Android could then read the keyboard. TV bundles made from Lepton v0.5.0
+    (before interface 1.14) turn on neither. Runs nothing."""
+    if not isinstance(root, str) or not os.path.isabs(root):
+        return {"video_hwaccel": False, "gamepad_hotplug": False}
+    described = described or Cache(write=False).get(root)
+    tv = form_factor(described or {"root": root}) == "tv" and (
+        described is None or "describe-form-factor" in described.get("capabilities", []))
+    return {"video_hwaccel": tv, "gamepad_hotplug": tv and not keyboard_readable()}
 
 
 def full_name(item):

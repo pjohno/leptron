@@ -284,11 +284,15 @@ def custom_share(item):
 SWITCHES = ("video_hwaccel", "gamepad_hotplug")
 
 
-def switches(config):
-    """The app's saved launch switches; anything not saved as true is off."""
+def switches(config, defaults):
+    """The app's launch switches as its next start applies them. One saved as
+    neither true nor false is left to the Runtime: DEFAULTS says what that
+    does, and "default_switches" lists it."""
     saved = config.get("launch_settings")
     saved = saved if isinstance(saved, dict) else {}
-    return {key: saved.get(key) is True for key in SWITCHES}
+    unsaved = [key for key in SWITCHES if type(saved.get(key)) is not bool]
+    return dict({key: defaults[key] if key in unsaved else saved[key] for key in SWITCHES},
+                default_switches=unsaved)
 
 
 def media_shared(settings):

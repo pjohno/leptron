@@ -9,6 +9,9 @@ Leptron uses semantic versioning. Builds before the first release are
   one, and **Download official runtimes** in Leptron Launcher has a **Type** choice. Leptron keeps
   them apart from standard Runtimes of the same version: separate updates, and an app's data stays
   with the type that made it. Needs published Android TV releases, or a bundle file.
+- The hardware video and controller hotplug switches, `config show` and `list` show what the app's
+  Runtime does with a switch you have not set. Android TV Runtimes turn both on by default, and the
+  switches showed them as off. `default_switches` in JSON names the ones not set.
 
 ## 0.1.0
 

@@ -466,6 +466,7 @@ def cmd_runtime_list(args):
             row["app_profile"] = {"status": checked["status"], "reason": checked["reason"],
                                   "message": checked["message"]}
             desc = row.get("describe") or {}
+            row["launch_defaults"] = discovery.launch_defaults(row["root"], desc)
             conflict = application.kind_conflict(config, package, made_with, desc)
             if conflict:
                 # An app keeps the kind of Runtime (standard or Android TV, with
@@ -1351,10 +1352,11 @@ def config_text(result):
     if "media_shared" in result:
         lines.append("Media folders (Music, Pictures, Videos): {}".format(
             "shared read-only" if result["media_shared"] else "not shared"))
-    if "video_hwaccel" in result:
-        lines.append("Hardware video decoding (experimental): {}".format("on" if result["video_hwaccel"] else "off"))
-    if "gamepad_hotplug" in result:
-        lines.append("Controller hotplug (experimental): {}".format("on" if result["gamepad_hotplug"] else "off"))
+    for key, name in (("video_hwaccel", "Hardware video decoding"), ("gamepad_hotplug", "Controller hotplug")):
+        if key in result:
+            lines.append("{} (experimental): {}{}".format(
+                name, "on" if result[key] else "off",
+                ", the Runtime's default" if result[key] and key in result["default_switches"] else ""))
     chosen = result.get("preferred_runtime")
     if isinstance(chosen, dict):
         lines.append("Lepton Runtime: {}".format(chosen.get("tool_id") or chosen.get("path")))

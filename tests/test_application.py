@@ -7,6 +7,8 @@ import os
 from library_cases import catalogue_entry
 from support import HomeTestCase
 
+from leptron import discovery
+
 
 class Application(HomeTestCase):
     def test_library_history_remembers_disconnected_and_replaced_identities(self):
@@ -43,6 +45,41 @@ class Application(HomeTestCase):
         persisted = json.loads((directory / "config.json").read_text())
         self.assertEqual(persisted["launch_settings"], {"video_hwaccel": False, "gamepad_hotplug": True, "later": 1})
         self.leptron_json("config", "hotplug", package, "off", "--json")
+
+    def test_unsaved_switches_show_what_the_runtime_does(self):
+        root = self.work / "Library"
+        self.leptron("library", "create", root, check=0)
+        directory, config = catalogue_entry(root)
+        package = config["package"]
+        tool = self.work / "tv"
+        tool.mkdir()
+        hotplug = not discovery.keyboard_readable()
+        both = ["video_hwaccel", "gamepad_hotplug"]
+
+        def shown():
+            data = self.leptron_json("config", "show", package, "--json")
+            listed = self.leptron_json("list", "--json")["apps"][0]
+            for key in both + ["default_switches"]:
+                self.assertEqual(listed[key], data[key])
+            return data["video_hwaccel"], data["gamepad_hotplug"], data["default_switches"]
+
+        self.assertEqual(shown(), (False, False, both))
+        config["preferred_runtime"] = {"path": str(tool), "tool_id": "lepton_tv"}
+        (directory / "config.json").write_text(json.dumps(config))
+        (tool / "BUNDLE.json").write_text("{}")
+        self.assertEqual(shown(), (False, False, both))
+        (tool / "BUNDLE.json").write_text('{"form_factor": "tv"}')
+        self.assertEqual(shown(), (True, hotplug, both))
+        out = self.leptron("config", "show", package, check=0)[1]
+        self.assertIn("Hardware video decoding (experimental): on, the Runtime's default", out)
+        # A saved switch wins, and saving one leaves the other to the Runtime.
+        self.leptron("config", "video", package, "off", check=0)
+        self.assertEqual(shown(), (False, hotplug, ["gamepad_hotplug"]))
+        self.assertEqual(json.loads((directory / "config.json").read_text())["launch_settings"], {"video_hwaccel": False})
+        # Damaged values are ignored, as the Runtime does.
+        config.update(launch_settings={"video_hwaccel": "off"}, preferred_runtime={"path": 5})
+        (directory / "config.json").write_text(json.dumps(config))
+        self.assertEqual(shown(), (False, False, both))
 
     def test_share_is_explicit_and_storage_deduplicates_hardlinks(self):
         root = self.work / "Library"

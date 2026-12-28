@@ -540,7 +540,10 @@ controller hotplug. Controller hotplug lets Android read all of the
 computer's input devices, including the keyboard. Both are saved with the
 app and apply the next time it starts, from Leptron or Steam, with a Lepton
 Runtime with interface 1.13 or later; a Steam launch option for the same
-setting wins. `config show` lists them.
+setting wins. Until you set one, the Runtime decides: standard Runtimes leave
+both off. Android TV Runtimes turn both on, but not controller hotplug when
+your user account can read the keyboard directly. `config show` lists what
+applies.
 
 Destructive operations show their plan and ask, or take `--yes`. A script
 can preview first and then apply exactly that plan with `--yes --expect

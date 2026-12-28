@@ -671,6 +671,35 @@ print(json.dumps(dict(status="ok", package="org.example.game", %s=True)))
             self.assertIn("is on the next time", page.message.text())
         self.assertIn("keyboard", page.hotplug.toolTip())
 
+    def test_unset_switches_follow_the_chosen_runtime(self):
+        page = self.catalogue()
+        play = page.play
+        wait_until(lambda: not play.lookup.busy)
+        page.row.update(video_hwaccel=False, gamepad_hotplug=False,
+                        default_switches=["video_hwaccel", "gamepad_hotplug"])
+        app = dict(library=dict(path="/library", id="lib"), revision="one", candidate=None,
+                   package=page.selected, preferred_runtime=dict(path="/t", tool_id="t"))
+        rows = [dict(tool_id="t", root="/t", version="v1", place="steam", form_factor="tv", launch_token="1"*64,
+                     launch_defaults=dict(video_hwaccel=True, gamepad_hotplug=False)),
+                dict(tool_id="v", root="/v", version="v1", place="steam", launch_token="2"*64,
+                     launch_defaults=dict(video_hwaccel=False, gamepad_hotplug=False))]
+        play.populate(dict(application=app, runtimes=rows), "")
+        self.assertEqual((page.video.isChecked(), page.hotplug.isChecked()), (True, False))
+        play.runtimes.setCurrentIndex(1)
+        self.assertFalse(page.video.isChecked())
+        play.runtimes.setCurrentIndex(0)
+        self.assertTrue(page.video.isChecked())
+        # Turned off here: saved, so the Runtime's default no longer applies.
+        self.script("""
+assert sys.argv[1:] == ["config", "video", "org.example.game", "off", "--json"], sys.argv
+print(json.dumps(dict(status="ok", package="org.example.game", video_hwaccel=False)))
+""")
+        page.video.job.cli = str(self.cli)
+        page.video.click()
+        wait_until(lambda: not page.video.job.busy)
+        self.assertFalse(page.video.isChecked())
+        self.assertEqual(page.row["default_switches"], ["gamepad_hotplug"])
+
     def test_update_rejects_changed_targets_and_stages_only(self):
         from unittest.mock import patch
         page = self.catalogue()
