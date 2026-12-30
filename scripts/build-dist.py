@@ -187,9 +187,15 @@ def installer(version, digest):
     return preamble.replace("__LEPTRON_VERSION__", version) + program
 
 
+def progress(message):
+    """Say what a slow or waiting step is doing; stdout stays the list of results."""
+    print("build-dist: " + message, file=sys.stderr, flush=True)
+
+
 def sign(data, key):
     """Sign only with an explicitly selected release key, then verify against the trusted source."""
     keys = self_trust.bundled_keys(ROOT)
+    progress(f"signing with {key}; type its passphrase if asked")
     signature = subprocess.check_output(
         ["ssh-keygen", "-Y", "sign", "-q", "-f", str(key.resolve()), "-n", self_trust.RELEASE_NAMESPACE],
         input=data)
@@ -221,6 +227,7 @@ def source_archive(path, cache, version):
     spec.loader.exec_module(sources)
     if sources.bundle_name(version) != path.name:
         raise SystemExit("build-dist: source archive names disagree")
+    progress("checking and packing the sources; this takes a few minutes")
     try:
         return sources.bundle(cache, version, path, "HEAD")
     except BaseException:
