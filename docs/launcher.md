@@ -51,7 +51,8 @@ The list shows the apps in the Library, their versions and their Runtimes.
   saves it for the app straight away. **Stop** asks the running
   app to close cleanly. Runtimes with Google apps are marked **Google apps**.
   Once an app has data, Runtimes of the other kind are shown as **other
-  Google apps** and can't be chosen: delete the app's App Profile first to
+  Google apps** (or **other type**, for standard and Android TV) and can't be
+  chosen: delete the app's App Profile first to
   switch.
 - **Sign in to Google**: shown when the selected Runtime has Google apps.
   Android installs the app and opens the Play Store, where you sign in. The
@@ -69,7 +70,9 @@ The list shows the apps in the Library, their versions and their Runtimes.
 
   Both apply the next time the app starts, from the Launcher or from Steam,
   with a Runtime with interface 1.13 or later. A Steam launch option for the
-  same setting wins.
+  same setting wins. Android TV Runtimes turn both on until you turn them off
+  here, except controller hotplug when your user account can read the keyboard
+  directly. The switches show what the selected Runtime does.
 - **Add to Steam** / **Remove from Steam**: exit Steam first. Adding uses the
   selected Runtime and shows the Steam account for you to check. Removing can
   affect several accounts, and keeps the app's data.
@@ -91,11 +94,13 @@ is uncertain, wait for any activity to finish, then Refresh.
 
 ## Runtimes
 
-Lists the installed Lepton Runtimes, their versions and where they are. Hover
+Lists the installed Lepton Runtimes, their versions and where they are.
+Android TV Runtimes are marked **(Android TV)**. Hover
 over a version to see its folder.
 
 - **Download official runtimes**: fetches the list of releases (**Include prereleases**
-  shows more). Choose a version and an install location; **Steam** is offered
+  shows more). Choose the type (**Standard**, or **Android TV** for TV apps such
+  as those made for a remote control), a version and an install location; **Steam** is offered
   when Steam is installed. **Download and review** downloads the release and
   checks its signature; check the version, folder and Steam registration, then
   choose **Install**. A new version installs beside the existing ones.

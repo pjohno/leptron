@@ -18,7 +18,7 @@ from support import ROOT
 # The Python 3.9 standard library modules Leptron may import. Anything else
 # is a new dependency and needs a decision.
 STDLIB = {
-    "__future__", "argparse", "ast", "contextlib", "errno", "fcntl", "hashlib", "io", "json", "os",
+    "__future__", "argparse", "ast", "contextlib", "errno", "fcntl", "grp", "hashlib", "io", "json", "os",
     "pathlib", "re", "select", "shutil", "signal", "stat", "subprocess", "sys", "tarfile", "tempfile",
     "textwrap", "time", "unittest", "datetime", "getpass", "shlex", "string", "collections", "copy", "gzip", "importlib",
     "functools", "urllib", "http", "ssl", "socket", "threading", "socketserver", "struct", "uuid", "zipfile", "zlib",

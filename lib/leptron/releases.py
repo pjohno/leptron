@@ -41,6 +41,11 @@ ALLOWED_HOSTS = frozenset({
     "release-assets.githubusercontent.com", "github-releases.githubusercontent.com"})
 PREFIX = "lepton-x86_64-"
 LEGACY_PREFIX = "lepton-x86_64-steamdeck-"
+# Android TV Runtimes are published apart from standard ones, under their own
+# tags (tv-v0.5.1), and have the same version numbers. Leptron calls them
+# tv-0.5.1; a plain version always means a standard Runtime ("phone").
+TV_TAG = "tv-"
+TV_PREFIX = "lepton-tv-x86_64-"
 SIGNATURE_NAMESPACE = "lepton-release"
 SIGNER = "lepton-release"
 KEYS = leptron.PROGRAM / "keys" / "allowed_signers"
@@ -51,6 +56,30 @@ SHA256_LINE = re.compile(r"([0-9a-f]{64}) [ *](\S+)")
 
 class RateLimitError(ReleaseError):
     """Preserve the runtime network reason while allowing callers to distinguish throttling."""
+
+
+def parse_name(text):
+    """(form factor, Version or None) from 0.5.1, v0.5.1, tv-0.5.1 or tv-v0.5.1."""
+    text = str(text or "")
+    if text.startswith(TV_TAG):
+        return "tv", parse_version(text[len(TV_TAG):])
+    return "phone", parse_version(text)
+
+
+def full_name(version, form_factor="phone"):
+    """v0.5.1 or tv-v0.5.1, as in the release's tag."""
+    return (TV_TAG if form_factor == "tv" else "") + str(version)
+
+
+def short_name(version, form_factor="phone"):
+    """0.5.1 or tv-0.5.1, as people type it."""
+    return full_name(str(version).lstrip("v"), form_factor)
+
+
+def short_tag(name):
+    """short_name() of a release's tag or a typed name."""
+    form_factor, version = parse_name(name)
+    return short_name(version, form_factor)
 
 
 def asset_names(tag, prefix=PREFIX):
@@ -149,7 +178,8 @@ class Transport:
 # ---------------------------------------------------------------- releases
 
 class Release:
-    def __init__(self, tag, version, prerelease, published, assets, url, names):
+    def __init__(self, tag, version, prerelease, published, assets, url, names, form_factor="phone"):
+        self.form_factor = form_factor
         self.tag, self.version, self.published, self.assets, self.url = tag, version, published, assets, url
         self.prerelease = bool(prerelease) or version.is_prerelease
         self.names = names
@@ -165,7 +195,8 @@ class Release:
 
     def as_dict(self):
         return {"version": self.tag, "published": self.date, "prerelease": self.prerelease,
-                "signed": self.signed, "size": self.size, "url": self.url or None}
+                "signed": self.signed, "size": self.size, "url": self.url or None,
+                "form_factor": self.form_factor}
 
 
 def parse_releases(items):
@@ -176,14 +207,16 @@ def parse_releases(items):
         if not isinstance(item, dict) or item.get("draft") or not item.get("published_at"):
             continue
         tag = item.get("tag_name") or ""
-        version = parse_version(tag) if tag.startswith("v") else None
+        form_factor, version = parse_name(tag)
+        if version is not None and full_name(version, form_factor) != tag:
+            version = None  # a tag without its "v"
         if version is None:
             skipped.append((tag, "not a Lepton version tag"))
             continue
-        names = asset_names(tag)
+        names = asset_names(str(version), TV_PREFIX if form_factor == "tv" else PREFIX)
         assets = {a.get("name"): a for a in item.get("assets") or [] if isinstance(a, dict)}
         legacy = asset_names(tag, LEGACY_PREFIX)
-        if assets and set(assets) <= set(legacy.values()):
+        if form_factor == "phone" and assets and set(assets) <= set(legacy.values()):
             names = legacy
         unexpected = sorted(str(n) for n in assets if n not in names.values())
         missing = [names[k] for k in ("archive", "manifest", "installer") if names[k] not in assets]
@@ -193,7 +226,8 @@ def parse_releases(items):
                             "missing %s" % (missing or incomplete)))
             continue
         releases.append(Release(tag, version, item.get("prerelease"), item.get("published_at"),
-                                assets, item.get("html_url", ""), names))
+                                assets, item.get("html_url", ""), names, form_factor))
+    releases.sort(key=lambda r: r.form_factor == "tv")
     releases.sort(key=lambda r: r.version, reverse=True)
     return releases, skipped
 
@@ -210,26 +244,30 @@ def fetch(transport=None, pages=5):
     return parse_releases(items)
 
 
+def of_kind(releases, form_factor):
+    return [r for r in releases if r.form_factor == form_factor]
+
+
 def offered(releases, prereleases=False):
-    """What `runtime available` shows: stable releases, and prereleases when
+    """What `runtime available` shows of one kind: stable releases, and prereleases when
     asked or while no stable release exists yet (the prerelease period)."""
     if prereleases or not any(not r.prerelease for r in releases):
         return list(releases)
     return [r for r in releases if not r.prerelease]
 
 
-def newest_after(releases, version=None):
-    """The newest release newer than version (a Version or None). A stable
-    version is offered only stable releases while one exists."""
-    newer = [r for r in releases if version is None or r.version > version]
+def newest_after(releases, version=None, form_factor="phone"):
+    """The newest release of one kind newer than version (a Version or None).
+    A stable version is offered only stable releases while one exists."""
+    newer = [r for r in of_kind(releases, form_factor) if version is None or r.version > version]
     if version is None or not version.is_prerelease:
         newer = [r for r in newer if not r.prerelease] or newer
     return newer[0] if newer else None
 
 
 def find(releases, wanted):
-    version = parse_version(wanted)
-    return next((r for r in releases if version is not None and r.version == version), None)
+    form_factor, version = parse_name(wanted)
+    return next((r for r in of_kind(releases, form_factor) if version is not None and r.version == version), None)
 
 
 # ---------------------------------------------------------------- verification

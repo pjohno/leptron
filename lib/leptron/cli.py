@@ -248,7 +248,7 @@ def info_text(result, verbose=False):
     android = data.get("android") if isinstance(data.get("android"), dict) else {}
     lines = [
         "{}".format(data.get("display_name") or data.get("tool_id")),
-        "  Lepton Runtime:    {}".format(data.get("version")),
+        "  Lepton Runtime:    {}".format(discovery.full_name(data)),
         "  Android System:    {}".format(android_text(android)),
         "  ARM64 Translator:  {}".format(translator_text(data)),
         "  Steam:             {}".format("registered" if data.get("steam_registered") else "not registered here"),
@@ -282,7 +282,7 @@ def found_info_text(entry, verbose=False):
         return "\n".join(lines)
     lines = [
         "{}".format(entry["display_name"] or entry["tool_id"] or entry["path"]),
-        "  Lepton Runtime:    {}".format(entry["version"] or "unknown"),
+        "  Lepton Runtime:    {}".format(discovery.full_name(entry) if entry["version"] else "unknown"),
         "  Place:             {}".format(place_text(entry)),
         "  State:             {}".format(entry["message"]),
     ]
@@ -402,7 +402,8 @@ def list_text(found, show_all):
             if entry["duplicate"]:
                 place += " (duplicate)"
             ready = entry["state"] == "ready"
-            rows.append((str(entry["version"] or entry["tool_id"] or os.path.basename(entry["path"])),
+            rows.append((discovery.full_name(entry) if entry["version"] or entry["tool_id"]
+                         else os.path.basename(entry["path"]),
                          android_short(entry["android"]) if ready else "-",
                          translator_text(entry) if ready else "-", place))
         lines += table(rows)
@@ -458,18 +459,20 @@ def cmd_runtime_list(args):
         for thread in threads:
             thread.join()
         needed = {"launch-checked-revision", "launch-json", "launch-remembers-runtime"}
-        made_with = application.profile_google_apps(chosen[0], package)
+        made_with = application.profile_kind(chosen[0], package)
         for row, checked in zip(ready, outcomes):
             checked = checked or runtime.outcome(row["root"], "error", "check-failed",
                                                  "The Runtime's check did not finish.")
             row["app_profile"] = {"status": checked["status"], "reason": checked["reason"],
                                   "message": checked["message"]}
             desc = row.get("describe") or {}
-            conflict = application.google_apps_conflict(config, package, made_with, desc)
+            row["launch_defaults"] = discovery.launch_defaults(row["root"], desc)
+            conflict = application.kind_conflict(config, package, made_with, desc)
             if conflict:
-                # An app keeps the kind of Runtime (with or without Google
-                # apps) its data was made with, until its App Profile is deleted.
-                row["app_profile"] = {"status": "refused", "reason": "profile-google-apps", "message": conflict}
+                # An app keeps the kind of Runtime (standard or Android TV, with
+                # or without Google apps) its data was made with, until its App
+                # Profile is deleted.
+                row["app_profile"] = {"status": "refused", "reason": conflict[0], "message": conflict[1]}
                 continue
             # Any other Runtime may be chosen, as in Steam: one that needs a
             # migration or refuses explains it itself when the app starts.
@@ -477,7 +480,8 @@ def cmd_runtime_list(args):
                     and needed.issubset(desc.get("capabilities", []))):
                 row["launch_token"] = application.launch_token(chosen, config, candidate, row["root"], desc)
         found["application"] = {"package": package, "preferred_runtime": application.preference(config),
-                                "google_apps": made_with,
+                                "google_apps": (made_with or {}).get("gapps"),
+                                "form_factor": (made_with or {}).get("form_factor"),
                                 "revision": config["revision"], "candidate": revision,
                                 "library": {"path": str(chosen[0]), "id": chosen[1]}}
     result = dict(found, status="ok", runtime_operations=["install-signed", "remove-registered"])
@@ -486,24 +490,24 @@ def cmd_runtime_list(args):
 
 
 def installed_versions():
-    """Versions of the Lepton Runtimes Leptron finds, from its cache when it can."""
+    """(Form factor, version) of the Lepton Runtimes Leptron finds, from its cache when it can."""
     found = set()
     for entry in discovery.discover()["runtimes"]:
         version = releases.parse_version(entry.get("version"))
         if version is not None:
-            found.add(version)
+            found.add((entry["form_factor"], version))
     return found
 
 
 def available_text(result):
-    shown = result["releases"]
+    shown = result["releases"] + result["tv_releases"]
     if not shown:
         return "No Lepton Runtime release is published yet."
     rows = [("Lepton Runtime", "Published", "")]
     for item in shown:
         notes = [note for note, wanted in (("prerelease", item["prerelease"]), ("signed", item["signed"]),
                                            ("installed", item["installed"])) if wanted]
-        rows.append((item["version"].lstrip("v"), item["published"] or "?", ", ".join(notes)))
+        rows.append((releases.short_tag(item["version"]), item["published"] or "?", ", ".join(notes)))
     lines = table(rows)
     if result["prerelease_period"]:
         lines += ["", "No stable release is published yet, so prereleases are shown."]
@@ -520,12 +524,16 @@ def cmd_runtime_available(args, transport=None):
         result = runtime.outcome(releases.REPOSITORY, "error", exc.reason, exc.message)
         return finish(args, result, None)
     installed = installed_versions()
-    shown = releases.offered(found, args.prereleases)
-    items = [dict(r.as_dict(), installed=r.version in installed) for r in shown]
+    items = {}
+    for kind in ("phone", "tv"):
+        items[kind] = [dict(r.as_dict(), installed=(kind, r.version) in installed)
+                       for r in releases.offered(releases.of_kind(found, kind), args.prereleases)]
+    # Android TV releases have their own list: callers that do not know them
+    # keep seeing standard releases only.
     result = {
-        "status": "ok", "repository": releases.REPOSITORY, "releases": items,
-        "prerelease_period": not any(not r.prerelease for r in found),
-        "hidden_prereleases": len(found) - len(shown),
+        "status": "ok", "repository": releases.REPOSITORY, "releases": items["phone"], "tv_releases": items["tv"],
+        "prerelease_period": not any(not r.prerelease for r in releases.of_kind(found, "phone")),
+        "hidden_prereleases": len(found) - len(items["phone"]) - len(items["tv"]),
         "skipped": [{"version": tag, "reason": reason} for tag, reason in skipped],
     }
     emit(result, args.json, available_text(result))
@@ -554,7 +562,7 @@ def plan_text(plan):
     release = plan.get("release")
     if release:
         lines.append("Lepton Runtime {} (published {}, {}{})".format(
-            release["version"].lstrip("v"), release["published"] or "?", size_text(release["size"]),
+            releases.short_tag(release["version"]), release["published"] or "?", size_text(release["size"]),
             ", signed" if release["signed"] else ", not signed"))
         lines.append("  Download: to {}".format(plan["download"]))
     else:
@@ -572,7 +580,8 @@ def installed_text(result, beside=None):
         return plan_text(result["plan"]) + "\nNothing was downloaded or changed (--dry-run)."
     status = result["installed"]
     entry = result.get("runtime") or {}
-    version = str(entry.get("version") or status.get("bundle_id") or status.get("tool_id") or "").lstrip("v")
+    version = discovery.short_name(entry if entry.get("version") else
+                                   {"version": status.get("bundle_id"), "tool_id": status.get("tool_id") or ""})
     lines = ["Lepton Runtime {} is {} in {}.".format(
         version, "reinstalled" if result["plan"].get("reinstall") else "installed",
         runtime_install.place_text(status.get("layout")))]
@@ -605,6 +614,20 @@ def install_finish(args, run, beside=None):
 
 
 def cmd_runtime_install(args):
+    if args.source is None and not args.tv:
+        return finish(args, refusal("", "usage", "Give a version ('leptron runtime available' lists them), a bundle "
+                                    "file, or --tv for the newest Android TV version."), None)
+    if args.tv:
+        if args.source is None:
+            try:
+                args.source = runtime_install.newest("tv")
+            except runtime_install.Stop as stop:
+                return finish(args, stop.outcome, None)
+        elif runtime_install.looks_like_file(args.source):
+            return finish(args, refusal("", "usage", "--tv chooses a published version. A bundle file already says "
+                                        "whether it is for Android TV: leave out --tv."), None)
+        elif not args.source.startswith(releases.TV_TAG):
+            args.source = releases.TV_TAG + args.source
     if args.prepare or args.expect is not None:
         if args.dry_run or args.reinstall or args.accept_unsigned:
             return finish(args, refusal("", "usage", "Checked installation requires a new signed release."), None)
@@ -620,7 +643,7 @@ def cmd_runtime_update(args):
         entry, release = runtime_install.update_plan(args.runtime)
     except runtime_install.Stop as stop:
         return finish(args, stop.outcome, None)
-    current = str(entry["version"]).lstrip("v")
+    current = discovery.short_name(entry)
     if release is None:
         result = {"status": "ok", "source": "leptron", "runtime": entry, "up_to_date": True,
                   "message": "Lepton Runtime {} is the newest published release.".format(current)}
@@ -638,7 +661,7 @@ def cmd_runtime_use(args):
         if args.runtime is None and not args.default:
             chosen = settings.new_apps_runtime()
             result = {"status": "ok", "source": "leptron", "new_apps_runtime": chosen}
-            text = ("New apps use Lepton Runtime {} ({}).".format(str(chosen.get("version")).lstrip("v"),
+            text = ("New apps use Lepton Runtime {} ({}).".format(discovery.short_name(chosen),
                                                                   chosen.get("path"))
                     if chosen else "New apps: Leptron asks which Lepton Runtime to use each time.")
             emit(result, args.json, text)
@@ -676,7 +699,7 @@ def cmd_runtime_use(args):
         return finish(args, runtime.outcome(args.runtime or "", "refused", "settings", str(exc)), None)
     result = {"status": "ok", "source": "leptron", "new_apps_runtime": chosen}
     emit(result, args.json, "New apps will use Lepton Runtime {}. Apps you already have keep theirs.".format(
-        str(chosen["version"]).lstrip("v")))
+        discovery.short_name(chosen)))
     return EXIT_OK
 
 
@@ -800,7 +823,7 @@ def runtime_names():
     for entry in discovery.discover()["runtimes"]:
         tool_id = (entry.get("describe") or {}).get("tool_id") or entry.get("tool_id")
         if tool_id:
-            names[tool_id] = str(entry.get("version") or tool_id).lstrip("v")
+            names[tool_id] = discovery.short_name(dict(entry, tool_id=tool_id))
     return names
 
 
@@ -1213,7 +1236,7 @@ def application_text(args, result):
         if not chosen:
             return "{} has no preferred Lepton Runtime now: Leptron asks when it starts.".format(result["package"])
         lines = ["{} will use Lepton Runtime {}.".format(result.get("name") or result["package"],
-                                                         str(result.get("version") or chosen.get("tool_id")).lstrip("v"))]
+                                                         result.get("runtime_name") or chosen.get("tool_id"))]
         if result.get("shortcuts_updated"):
             lines.append("Its Steam shortcuts use it too.")
         elif result.get("shortcuts_message"):
@@ -1329,10 +1352,11 @@ def config_text(result):
     if "media_shared" in result:
         lines.append("Media folders (Music, Pictures, Videos): {}".format(
             "shared read-only" if result["media_shared"] else "not shared"))
-    if "video_hwaccel" in result:
-        lines.append("Hardware video decoding (experimental): {}".format("on" if result["video_hwaccel"] else "off"))
-    if "gamepad_hotplug" in result:
-        lines.append("Controller hotplug (experimental): {}".format("on" if result["gamepad_hotplug"] else "off"))
+    for key, name in (("video_hwaccel", "Hardware video decoding"), ("gamepad_hotplug", "Controller hotplug")):
+        if key in result:
+            lines.append("{} (experimental): {}{}".format(
+                name, "on" if result[key] else "off",
+                ", the Runtime's default" if result[key] and key in result["default_switches"] else ""))
     chosen = result.get("preferred_runtime")
     if isinstance(chosen, dict):
         lines.append("Lepton Runtime: {}".format(chosen.get("tool_id") or chosen.get("path")))
@@ -1496,15 +1520,18 @@ def build_parser():
     installing = rt_commands.add_parser(
         "install", help="install a Lepton Runtime from a release or a bundle file",
         description="Install a Lepton Runtime beside the ones already installed, from a published release "
-        "(VERSION) or a bundle file (NAME.tar.gz with its .install.sh and .sha256 beside it). The bundle is "
+        "(VERSION, or --tv for Android TV) or a bundle file (NAME.tar.gz with its .install.sh and .sha256 beside it). The bundle is "
         "verified, then installed by its own installer.")
-    installing.add_argument("source", metavar="VERSION|FILE")
+    installing.add_argument("source", metavar="VERSION|FILE", nargs="?",
+                            help="0.5.1, tv-0.5.1 for Android TV, or a bundle file")
+    installing.add_argument("--tv", action="store_true",
+                            help="an Android TV version: VERSION, or the newest without one")
     installing.add_argument("--prepare", action="store_true", help="download and verify a signed version for confirmation")
     installing.add_argument("--expect", metavar="DIGEST", help="install only the signed release and layout reviewed")
     updating = rt_commands.add_parser(
         "update", help="install the newest release beside an installed Lepton Runtime",
         description="Install the newest published release newer than R (default: the newest installed Lepton "
-        "Runtime) beside it. R stays installed, and apps keep the Lepton Runtime they use.")
+        "Runtime, a standard one if there is one) beside it. An Android TV Runtime gets Android TV releases. R stays installed, and apps keep the Lepton Runtime they use.")
     updating.add_argument("runtime", metavar="R", nargs="?",
                           help="the Runtime: its version, name, Steam tool ID or folder")
     for sub, name in ((installing, "install"), (updating, "update")):

@@ -27,13 +27,27 @@ def location(place):
     return "User" if place == "standalone" else place.capitalize()
 
 
+def named(row):
+    """A Runtime's version, marked when it is an Android TV one."""
+    name = str(row.get("version") or row.get("tool_id") or row.get("display_name") or "Unknown")
+    return name + " (Android TV)" if row.get("form_factor") == "tv" else name
+
+
 class InstallDialog(QDialog):
-    def __init__(self, parent, releases, steam):
+    def __init__(self, parent, releases, steam, tv=None):
         super().__init__(parent)
         self.setWindowTitle("Download official runtimes")
         self.setMinimumWidth(360)
-        self.releases = releases
+        self.releases = {"standard": releases, "tv": tv or []}
         form = QFormLayout(self)
+        self.kind = QComboBox()
+        self.kind.addItem("Standard", "standard")
+        self.kind.addItem("Android TV", "tv")
+        self.kind.setToolTip("Android TV is for TV apps, used with a controller, remote or keyboard. "
+                             "App data does not move between the two.")
+        # A CLI from before Android TV releases does not list them.
+        if tv is not None:
+            form.addRow("Type", self.kind)
         self.versions = QComboBox()
         self.versions.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.preview = QCheckBox("Include prereleases")
@@ -51,22 +65,25 @@ class InstallDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
+        self.kind.currentIndexChanged.connect(self.populate)
         self.preview.toggled.connect(self.populate)
         self.versions.currentIndexChanged.connect(self.describe)
         self.populate()
 
     def populate(self):
         self.versions.clear()
-        for item in self.releases:
+        for item in self.releases[self.kind.currentData()]:
             if self.preview.isChecked() or not item["prerelease"]:
-                self.versions.addItem(item["version"], item)
+                self.versions.addItem(item["version"].removeprefix("tv-"), item)
         self.describe()
 
     def describe(self):
         item = self.versions.currentData()
         self.review.setEnabled(False)
         if not item:
-            text = "No releases available for this selection."
+            text = ("No Android TV releases are published yet."
+                    if self.kind.currentData() == "tv" and not self.releases["tv"]
+                    else "No releases available for this selection.")
         elif item["installed"]:
             text = "This version is already installed."
         elif not item["signed"]:
@@ -194,7 +211,7 @@ class Runtimes(QWidget):
         self.status.setText("\n".join(notes))
         self.status.setVisible(bool(notes))
         for i, row in enumerate(rows):
-            name = str(row.get("version") or row.get("tool_id") or row.get("display_name") or "Unknown")
+            name = named(row)
             version = label(name)
             version.setToolTip(row["path"])
             self.grid.addWidget(version, i * 2, 0)
@@ -262,7 +279,8 @@ class Runtimes(QWidget):
         installed, entry = data["installed"], data.get("runtime") or {}
         if data["dry_run"] is not False or not os.path.isabs(installed["root"]):
             raise ValueError
-        name = str(entry.get("version") or installed.get("tool_id") or os.path.basename(installed["root"]))
+        name = named(entry) if entry.get("version") else str(installed.get("tool_id")
+                                                             or os.path.basename(installed["root"]))
         text = f"Runtime {name} installed."
         check = data.get("check")
         if check and check.get("status") != "ok":
@@ -329,7 +347,7 @@ class Runtimes(QWidget):
             return
         try:
             if self.phase == "available":
-                self.choose(data["releases"])
+                self.choose(data["releases"], data.get("tv_releases"))
             elif self.phase == "file":
                 self.file_installed(data)
             elif executing:
@@ -347,20 +365,21 @@ class Runtimes(QWidget):
         self.finish("Outcome unknown. Check installed runtimes and Steam registration before retrying. "
                     "Changes are disabled until you reopen Leptron.", detail)
 
-    def choose(self, releases):
-        if not isinstance(releases, list) or any(
-                not isinstance(r["version"], str) or not re.fullmatch(r"v?\d+\.\d+\.\d+[-.\w]*", r["version"])
+    def choose(self, releases, tv=None):
+        if not isinstance(releases, list) or not (tv is None or isinstance(tv, list)) or any(
+                not isinstance(r["version"], str)
+                or not re.fullmatch(prefix + r"v?\d+\.\d+\.\d+[-.\w]*", r["version"])
                 or not all(isinstance(r[k], bool) for k in ("prerelease", "installed", "signed"))
-                or type(r["size"]) is not int or not 0 <= r["size"] < 2**63 for r in releases):
+                or type(r["size"]) is not int or not 0 <= r["size"] < 2**63 for prefix, rows in (("", releases), ("tv-", tv or [])) for r in rows):
             raise ValueError
         self.report("")
         self.phase = "choose"
         self.host.management.controls()
-        dialog = InstallDialog(self, releases, self.steam)
+        dialog = InstallDialog(self, releases, self.steam, tv)
         if not dialog.exec() or not dialog.review.isEnabled():
             self.finish()
         else:
-            self.run("prepare", ["install", dialog.versions.currentText(), "--" + dialog.destination.currentData()],
+            self.run("prepare", ["install", dialog.versions.currentData()["version"], "--" + dialog.destination.currentData()],
                      "Downloading and verifying the runtime…")
         dialog.deleteLater()
 
@@ -376,18 +395,21 @@ class Runtimes(QWidget):
         if self.args[0] == "install":
             action = "Install"
             version = self.args[1]
+            shown = version.removeprefix("tv-")
+            name = named({"version": shown, "form_factor": "tv" if shown != version else "phone"})
             layout = self.args[2][2:]
             if (data["operation"] != "install" or plan["trust"] != "signed" or plan["reinstall"] is not False
                     or not all(isinstance(plan[k], str) and plan[k] for k in ("image_id", "base_id"))
                     or len(plan["hashes"]) != 2
                     or not all(re.fullmatch("[0-9a-f]{64}", h) for h in plan["hashes"].values())
                     or plan["source"] != version or plan["release"]["version"] != version
-                    or plan["layout"] != layout or plan["bundle_id"].lstrip("v") != version.lstrip("v")):
+                    or plan["layout"] != layout or plan["bundle_id"].lstrip("v") != shown.lstrip("v")):
                 raise ValueError
             note = "Existing versions and application preferences will be kept."
         else:
             action = "Remove"
             version = self.row["version"]
+            name = named(self.row)
             layout = self.row["place"]
             if (root != self.args[1] or plan["tool_id"] != self.row["tool_id"] or plan["version"] != version
                     or plan["registration"] != self.row.get("registration") or not isinstance(plan["blockers"], list)):
@@ -409,7 +431,7 @@ class Runtimes(QWidget):
         box = QMessageBox(self)
         box.setWindowTitle(action + " runtime")
         box.setTextFormat(Qt.TextFormat.PlainText)
-        box.setText(f"{action} runtime {version} ({location(layout)})?")
+        box.setText(f"{action} runtime {name} ({location(layout)})?")
         box.setInformativeText(root + "\n\n" + note)
         accept = box.addButton(action, QMessageBox.ButtonRole.AcceptRole)
         box.setDefaultButton(box.addButton(QMessageBox.StandardButton.Cancel))

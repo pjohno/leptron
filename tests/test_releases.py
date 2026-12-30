@@ -53,10 +53,16 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def names_of(tag):
+    if tag.startswith("tv-"):
+        return releases.asset_names(tag[3:], releases.TV_PREFIX)
+    return releases.asset_names(tag)
+
+
 def published(tag, archive=b"archive bytes", installer=b"#!/bin/sh\nexit 0\n", signature=None,
               prerelease=False, manifest=None, sizes=None, extra=()):
     """(GitHub release item, {url: bytes}) for one release."""
-    names = releases.asset_names(tag)
+    names = names_of(tag)
     if manifest is None:
         manifest = "{}  {}\n{}  {}\n".format(sha(archive), names["archive"], sha(installer), names["installer"])
     contents = {names["archive"]: archive, names["installer"]: installer, names["manifest"]: manifest.encode()}
@@ -127,6 +133,24 @@ class Listing(unittest.TestCase):
         found, skipped = releases.parse_releases([good, draft, unpublished, odd_tag, extra, missing, uploading])
         self.assertEqual([r.tag for r in found], ["v0.5.0"])
         self.assertEqual(sorted(t for t, _ in skipped), ["nightly", "v0.4.7", "v0.4.8", "v0.4.9"])
+
+    def test_tv_releases_are_a_kind_of_their_own(self):
+        wrong = published("tv-v0.5.3")[0]
+        for asset in wrong["assets"]:
+            asset["name"] = asset["name"].replace("lepton-tv-", "lepton-")
+        no_v = dict(published("tv-v0.5.4")[0], tag_name="tv-0.5.4")
+        found, skipped = releases.parse_releases([
+            published("tv-v0.5.1")[0], published("v0.5.0")[0], published("v0.5.1")[0], wrong, no_v,
+            published("tv-v0.5.2-rc.1", prerelease=True)[0]])
+        self.assertEqual([r.tag for r in found], ["tv-v0.5.2-rc.1", "v0.5.1", "tv-v0.5.1", "v0.5.0"])
+        self.assertEqual(sorted(t for t, _ in skipped), ["tv-0.5.4", "tv-v0.5.3"])
+        for wanted, tag in (("0.5.1", "v0.5.1"), ("tv-0.5.1", "tv-v0.5.1"), ("tv-v0.5.1", "tv-v0.5.1")):
+            self.assertEqual(releases.find(found, wanted).tag, tag)
+        self.assertIsNone(releases.find(found, "tv-0.5.0"))
+        # Neither kind is ever offered as an update of the other.
+        self.assertEqual(releases.newest_after(found, releases.Version("v0.5.0")).tag, "v0.5.1")
+        self.assertIsNone(releases.newest_after(found, releases.Version("v0.5.1")))
+        self.assertEqual(releases.newest_after(found, releases.Version("v0.5.0"), "tv").tag, "tv-v0.5.1")
 
     def test_pages_are_followed_and_a_bad_answer_is_an_error(self):
         second = releases.API + "&page=2"

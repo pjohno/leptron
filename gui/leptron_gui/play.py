@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QComboBox, QHBoxLayout, QPushButton, QWidget
 
 from .client import LIMIT, Query, decode
-from .runtimes import location
+from .runtimes import location, named
 
 
 class Play(QWidget):
@@ -32,6 +32,7 @@ class Play(QWidget):
         self.saver = Query(cli, "app-runtime-use", self)
         self.saver.completed.connect(self.saved)
         self.preferred_root = None
+        self.defaults = {}
         self.saving = None
         # During a sign-in: the profile's Google device ID, for Google's
         # uncertified-device registration, once Android has made one.
@@ -63,6 +64,7 @@ class Play(QWidget):
         self.sign_in.setVisible(False)
         self.sign_in.clicked.connect(lambda: self.launch(sign_in=True))
         self.runtimes.currentIndexChanged.connect(self.controls)
+        self.runtimes.currentIndexChanged.connect(self.show_defaults)
         self.runtimes.activated.connect(self.choose)
         bar = QHBoxLayout(self)
         bar.setContentsMargins(0, 0, 0, 0)
@@ -129,6 +131,16 @@ class Play(QWidget):
                                       and not self.saving))
         if self.saving:
             self.button.setEnabled(False)
+
+    def launch_defaults(self):
+        """What the chosen Runtime does with switches the app has not saved;
+        None while no Runtime is chosen."""
+        data = self.runtimes.currentData()
+        return self.defaults.get(data[0]) if data else None
+
+    def show_defaults(self):
+        for switch in self.page.switches:
+            switch.select()
 
     def activate(self):
         session = self.active.get(self.page.selected)
@@ -209,10 +221,13 @@ class Play(QWidget):
             for entry in data["runtimes"]:
                 token = entry.get("launch_token")
                 checked = entry.get("app_profile") or {}
-                if not token and checked.get("reason") == "profile-google-apps":
+                other = {"profile-google-apps": "other Google apps",
+                         "profile-form-factor": "other type"}.get(checked.get("reason"))
+                if not token and other:
                     # Shown but not selectable: the app's data was made with
-                    # the other kind of Runtime (with or without Google apps).
-                    self.runtimes.addItem(f'{entry["version"]} · {location(entry["place"])} · other Google apps', None)
+                    # the other kind of Runtime (standard or Android TV, with
+                    # or without Google apps).
+                    self.runtimes.addItem(f'{named(entry)} · {location(entry["place"])} · {other}', None)
                     item = self.runtimes.model().item(self.runtimes.count() - 1)
                     if item is not None:
                         item.setEnabled(False)
@@ -228,13 +243,14 @@ class Play(QWidget):
                     self.preferred_root = entry["root"]
                 if self.choice == (self.page.target, row["package"], entry["root"]):
                     selected = self.runtimes.count()
+                self.defaults[entry["root"]] = entry.get("launch_defaults")
                 desc = entry.get("describe") or {}
                 google = desc.get("gapps") is True and "launch-google-sign-in" in desc.get("capabilities", [])
                 note = ("" if checked.get("status") in (None, "ok", "new") else
                         " · needs migration" if checked.get("reason") == "migration-required" else
                         " · needs attention")
                 google_label = " · Google apps" if desc.get("gapps") is True else ""
-                self.runtimes.addItem(f'{entry["version"]} · {location(entry["place"])}{google_label}{note}',
+                self.runtimes.addItem(f'{named(entry)} · {location(entry["place"])}{google_label}{note}',
                                       (entry["root"], token, google))
                 if note:
                     # The Runtime explains this, and offers any migration, when the app starts.

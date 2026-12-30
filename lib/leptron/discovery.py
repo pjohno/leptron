@@ -24,6 +24,7 @@ describe results are cached in $XDG_CACHE_HOME/leptron/runtimes.json, keyed
 by the folder's identity and the size and time of lepton-runtime and
 BUNDLE.json. `check` never uses the cache.
 """
+import grp
 import json
 import os
 from pathlib import Path
@@ -31,7 +32,7 @@ import re
 import stat
 import tempfile
 
-from leptron import paths, runtime, steam
+from leptron import paths, releases, runtime, steam
 
 EXTRA_VARIABLE = "LEPTRON_COMPATIBILITYTOOLS_DIR"
 PLACES = ("standalone", "steam", "extra", "external")
@@ -274,6 +275,64 @@ def semantic(version):
     return (int(major), int(minor), int(patch), 0 if pre else 1, pre or "")
 
 
+def form_factor(item):
+    """"tv" for an Android TV Runtime, else "phone" (standard Lepton). ITEM is
+    a Runtime's description or entry. TV Runtimes from before interface 1.14
+    say it only in BUNDLE.json."""
+    value = item.get("form_factor")
+    if not isinstance(value, str):
+        root = item.get("root") or item.get("path")
+        value = (read_json(Path(root) / "BUNDLE.json") or {}).get("form_factor") if root else None
+    return "tv" if value == "tv" else "phone"
+
+
+def keyboard_readable(devices="/dev/input", sysfs="/sys/class/input"):
+    """Whether this account can read a keyboard's raw events: the same test as
+    the Runtime's lepton_keyboard_readable, so keep the two alike."""
+    try:
+        if grp.getgrnam("input").gr_gid in {os.getegid(), *os.getgroups()}:
+            return True
+    except KeyError:
+        pass
+    for event in Path(devices).glob("event*"):
+        if not os.access(str(event), os.R_OK):
+            continue
+        try:
+            keys = int((Path(sysfs) / event.name / "device/capabilities/key").read_text().split()[-1], 16)
+        except (OSError, ValueError, IndexError):
+            continue
+        if keys & 0xfffffffe == 0xfffffffe:   # keys 1 to 31: Esc, digits, letters
+            return True
+    return False
+
+
+def launch_defaults(root, described=None):
+    """What the Runtime at ROOT does with a launch switch the app has not
+    saved. Android TV Runtimes turn both on, but not controller hotplug where
+    Android could then read the keyboard. TV bundles made from Lepton v0.5.0
+    (before interface 1.14) turn on neither. Runs nothing."""
+    if not isinstance(root, str) or not os.path.isabs(root):
+        return {"video_hwaccel": False, "gamepad_hotplug": False}
+    described = described or Cache(write=False).get(root)
+    tv = form_factor(described or {"root": root}) == "tv" and (
+        described is None or "describe-form-factor" in described.get("capabilities", []))
+    return {"video_hwaccel": tv, "gamepad_hotplug": tv and not keyboard_readable()}
+
+
+def full_name(item):
+    """What lists call a Runtime: v0.5.1, or tv-v0.5.1 for Android TV."""
+    if not item.get("version"):
+        return str(item.get("tool_id") or item.get("path"))
+    return releases.full_name(item["version"], form_factor(item))
+
+
+def short_name(item):
+    """What people call a Runtime: 0.5.1, or tv-0.5.1 for Android TV."""
+    if not item.get("version"):
+        return str(item.get("tool_id") or item.get("path")).lstrip("v")
+    return releases.short_name(item["version"], form_factor(item))
+
+
 def describe_cached(root, cache, run):
     described = cache.get(root)
     if described is not None:
@@ -288,6 +347,13 @@ def describe_cached(root, cache, run):
 
 def recognise(item, cache, run):
     """One candidate folder, as a Runtime entry, or None when it is not one."""
+    entry = recognised(item, cache, run)
+    if entry is not None:
+        entry["form_factor"] = form_factor(entry["describe"] or {"root": entry["root"]})
+    return entry
+
+
+def recognised(item, cache, run):
     path = item["path"]
     place = item["place"]
     entry = {"place": place, "path": str(path), "root": None, "registration": item["registration"],
@@ -391,7 +457,7 @@ def merge(entries):
 
 def order(entry):
     newest = tuple(-part if isinstance(part, int) else part for part in semantic(entry["version"])[:4])
-    return (STATES.index(entry["state"]), newest, PLACES.index(entry["place"]), entry["path"])
+    return (STATES.index(entry["state"]), newest, entry["form_factor"] == "tv", PLACES.index(entry["place"]), entry["path"])
 
 
 def discover(run=True, write_cache=True):
@@ -424,8 +490,15 @@ def looks_like_path(text):
 def matches(entry, wanted):
     wanted_folded = wanted.casefold()
     version = str(entry["version"] or "")
-    return (wanted == entry["tool_id"] or wanted_folded == str(entry["display_name"] or "").casefold()
-            or wanted == version or (version.startswith("v") and wanted == version[1:])
+    if wanted == entry["tool_id"] or wanted_folded == str(entry["display_name"] or "").casefold():
+        return True
+    if entry.get("form_factor") == "tv":
+        # Its version alone means the standard Runtime of that version.
+        if not wanted_folded.startswith(releases.TV_TAG):
+            return False
+        wanted = wanted[len(releases.TV_TAG):]
+        wanted_folded = wanted.casefold()
+    return (wanted == version or (version.startswith("v") and wanted == version[1:])
             or wanted_folded == "lepton " + version.lstrip("v").casefold()
             # A short name: the part after the release, e.g. dev.40 for v0.5.0-dev.40.
             or bool(wanted) and version.casefold().endswith("-" + wanted_folded))

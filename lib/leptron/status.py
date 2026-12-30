@@ -46,7 +46,7 @@ def runtimes():
                  for e in found["runtimes"] if e["state"] == "attention"]
     attention += [{"reason": "older-location", "path": e["path"],
                    "message": "{} is in an older location. It works; new Lepton Runtimes go to the standard "
-                              "place.".format(e["version"] or e["tool_id"])}
+                              "place.".format(discovery.full_name(e))}
                   for e in found["runtimes"] if e["place"] == "external" and e["state"] in ("ready", "unread")]
     attention += found["notes"]
     try:
@@ -89,7 +89,7 @@ def text(result):
         extra.append("{} older, without the management interface".format(counts["older"]))
     lines.append("  Runtimes: " + text + (" ({})".format("; ".join(extra)) if extra else ""))
     chosen = found.get("new_apps_runtime")
-    lines.append("  New apps: " + ("Lepton Runtime {}".format(str(chosen.get("version")).lstrip("v"))
+    lines.append("  New apps: " + ("Lepton Runtime {}".format(discovery.short_name(chosen))
                                    if chosen else "ask which Lepton Runtime each time"))
     if found["attention"]:
         lines.append("  Attention:")

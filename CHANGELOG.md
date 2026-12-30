@@ -3,6 +3,19 @@
 Leptron uses semantic versioning. Builds before the first release are
 `0.1.0-dev.N`.
 
+## 0.1.1
+
+Adds Android TV Runtimes. Installing them needs Lepton's Android TV releases, the first of which is
+0.5.1.
+
+- Android TV Runtimes: `runtime install --tv` installs the newest one, `tv-0.5.1` names a specific
+  one, and **Download official runtimes** in Leptron Launcher has a **Type** choice. Leptron keeps
+  them apart from standard Runtimes of the same version: separate updates, and an app's data stays
+  with the type that made it.
+- The hardware video and controller hotplug switches, `config show` and `list` show what the app's
+  Runtime does with a switch you have not set. Android TV Runtimes turn both on by default, and the
+  switches showed them as off. `default_switches` in JSON names the ones not set.
+
 ## 0.1.0
 
 First public release of Leptron: the `leptron` command-line tool and the Leptron Launcher

@@ -84,4 +84,6 @@ def set_new_apps_runtime(entry):
     with edit() as data:
         data["new_apps_runtime"] = None if entry is None else {
             "tool_id": entry.get("tool_id"), "version": entry.get("version"), "path": entry.get("root") or entry["path"]}
+        if entry is not None and entry.get("form_factor") == "tv":
+            data["new_apps_runtime"]["form_factor"] = "tv"
     return data["new_apps_runtime"]

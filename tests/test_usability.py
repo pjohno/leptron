@@ -503,7 +503,8 @@ class GoogleApps(RuntimeCase):
         with mock.patch("leptron.discovery.discover", return_value=found), \
                 mock.patch("leptron.runtime.call",
                            side_effect=lambda tool, *rest: runtime.outcome(tool, "ok", source="runtime", result={})), \
-                mock.patch("leptron.application.profile_google_apps", return_value=made_with), \
+                mock.patch("leptron.application.profile_kind",
+                           return_value=None if made_with is None else {"gapps": made_with}), \
                 contextlib.redirect_stdout(out):
             cli.cmd_runtime_list(argparse.Namespace(app=self.directory.name, json=True, all=False))
         data = json.loads(out.getvalue())
@@ -530,7 +531,7 @@ class GoogleApps(RuntimeCase):
         from leptron import application
         rows = self.runtime_rows()
         with mock.patch("leptron.application.usable", return_value=rows), \
-                mock.patch("leptron.application.profile_google_apps", return_value=False), \
+                mock.patch("leptron.application.profile_kind", return_value={"gapps": False}), \
                 mock.patch("leptron.application.session_runtime", lambda capability, wanted=None: (wanted, {})), \
                 mock.patch("leptron.ui.say"):
             tool, _ = application.app_runtime({}, None, "launch-checked-revision", argparse.Namespace(json=True),
@@ -541,12 +542,38 @@ class GoogleApps(RuntimeCase):
         from leptron import application, transactions
         config = {"name": "Game"}
         for made_with, gapps in ((None, True), (True, None), (True, True), (False, False)):
-            self.assertIsNone(application.google_apps_conflict(config, "com.example.game", made_with,
-                                                               {"gapps": gapps}))
+            self.assertIsNone(application.kind_conflict(config, "com.example.game", {"gapps": made_with},
+                                                        {"gapps": gapps}))
         with self.assertRaises(transactions.Refusal) as caught:
-            application.require_same_google_apps(config, "com.example.game", True, {"gapps": False})
+            application.require_same_kind(config, "com.example.game", {"gapps": True}, {"gapps": False})
         self.assertEqual(caught.exception.reason, "profile-google-apps")
         self.assertIn("Game's data was made with a Lepton Runtime with Google apps", str(caught.exception))
+
+    def test_standard_and_tv_data_stay_apart(self):
+        from leptron import application
+        standard, tv = {"gapps": False, "image_id": "a"}, {"gapps": False, "form_factor": "tv", "image_id": "b"}
+        phone = {"gapps": False, "form_factor": "phone", "image_id": "old"}
+        self.assertIsNone(application.kind_conflict({}, "com.example.game", phone, standard))
+        self.assertIsNone(application.kind_conflict({}, "com.example.game", dict(tv, image_id="old"), tv))
+        reason, message = application.kind_conflict({"name": "Game"}, "com.example.game", phone, tv)
+        self.assertEqual(reason, "profile-form-factor")
+        self.assertIn("Game's data was made with a standard Lepton Runtime", message)
+        reason, message = application.kind_conflict({}, "com.example.game", tv, standard)
+        self.assertEqual(reason, "profile-form-factor")
+        self.assertIn("an Android TV Lepton Runtime", message)
+        # The same image is the same kind, whatever an old profile record lacks.
+        self.assertIsNone(application.kind_conflict({}, "com.example.game", dict(phone, image_id="b"), tv))
+
+    def test_the_kind_comes_from_the_profile_record(self):
+        from leptron import application, library_format as fmt
+        package = "com.example.game"
+        (self.root / fmt.PROFILES / package).mkdir(parents=True, exist_ok=True)
+        for pin, kind in (({"gapps": False}, "phone"), ({"gapps": False, "form_factor": "tv"}, "tv"), (None, None)):
+            reply = {"status": "ok", "result": {"metadata": {"runtime": pin}}}
+            with mock.patch("leptron.application.session_runtime", return_value=("/rt", {})), \
+                    mock.patch("leptron.runtime.call", return_value=reply):
+                found = application.profile_kind(self.root, package)
+            self.assertEqual((found or {}).get("form_factor"), kind)
 
     def test_runtime_use_refuses_the_other_kind(self):
         from leptron import application, transactions
@@ -554,7 +581,7 @@ class GoogleApps(RuntimeCase):
         args = argparse.Namespace(new_apps=False, app=self.directory.name, default=False, runtime=tool)
         with mock.patch("leptron.application.session_runtime",
                         return_value=(tool, {"tool_id": "vanilla", "gapps": False, "capabilities": []})), \
-                mock.patch("leptron.application.profile_google_apps", return_value=True):
+                mock.patch("leptron.application.profile_kind", return_value={"gapps": True}):
             with self.assertRaises(transactions.Refusal) as caught:
                 application.set_runtime(args)
         self.assertEqual(caught.exception.reason, "profile-google-apps")
@@ -579,7 +606,8 @@ class GoogleApps(RuntimeCase):
                 mock.patch("leptron.library_format.load_app", return_value=(None, config, Path("app.apk"))), \
                 mock.patch("leptron.library_format.load_candidate", return_value=None), \
                 mock.patch("leptron.runtime.entry_point", return_value=("/rt/lepton-runtime", None)), \
-                mock.patch("leptron.application.profile_google_apps", return_value=made_with), \
+                mock.patch("leptron.application.profile_kind",
+                           return_value=None if made_with is None else {"gapps": made_with}), \
                 mock.patch("leptron.application.remember_runtime") as save, \
                 mock.patch("subprocess.call", return_value=0) as call:
             code = application.launch(args)

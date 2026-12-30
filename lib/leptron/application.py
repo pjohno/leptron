@@ -71,8 +71,7 @@ def preference(config):
     return config.get("preferred_runtime", config.get("standalone_tool"))
 
 
-def short_name(entry):
-    return str(entry.get("version") or entry.get("tool_id") or entry.get("path")).lstrip("v")
+short_name = discovery.short_name
 
 
 def usable(capability):
@@ -103,9 +102,9 @@ def app_runtime(config, wanted, capability, args=None, package=None):
                 missing, wanted = wanted, None
     if not wanted and args is not None and package:
         entries = usable(capability)
-        made_with = profile_google_apps(transactions.selection()[0], package)
+        made_with = profile_kind(transactions.selection()[0], package)
         entries = [entry for entry in entries
-                   if not google_apps_conflict(config, package, made_with, entry.get("describe"))]
+                   if not kind_conflict(config, package, made_with, entry.get("describe"))]
         chosen = None
         if len(entries) == 1:
             chosen = entries[0]
@@ -142,10 +141,11 @@ def app_runtime(config, wanted, capability, args=None, package=None):
     return session_runtime(capability, wanted)
 
 
-def profile_google_apps(root, package, tool=None, desc=None):
-    """Whether the app's App Profile was made with a Runtime with Google apps:
-    True, False, or None when there is no pinned profile or no Runtime can
-    say. A Runtime's own launch check still guards an unknown case."""
+def profile_kind(root, package, tool=None, desc=None):
+    """The kind of Runtime the app's App Profile was made with: {gapps: bool
+    or None, form_factor, image_id}, or None when there is no pinned profile
+    or no Runtime can say. A Runtime's own launch check still guards an
+    unknown case."""
     profile = Path(root) / fmt.PROFILES / package
     if not fmt.exists(profile):
         return None
@@ -158,27 +158,40 @@ def profile_google_apps(root, package, tool=None, desc=None):
     if checked.get("status") != "ok":
         return None
     metadata = (checked.get("result") or {}).get("metadata") or {}
-    value = (metadata.get("runtime") or {}).get("gapps") if isinstance(metadata, dict) else None
-    return value if isinstance(value, bool) else None
+    pin = metadata.get("runtime") if isinstance(metadata, dict) else None
+    if not isinstance(pin, dict) or not pin:
+        return None
+    # Profiles from before Android TV Runtimes do not say: they are standard.
+    return {"gapps": pin["gapps"] if isinstance(pin.get("gapps"), bool) else None,
+            "form_factor": "tv" if pin.get("form_factor") == "tv" else "phone", "image_id": pin.get("image_id")}
 
 
-def google_apps_conflict(config, package, made_with, desc):
-    """The refusal message when DESC's Google apps differ from the App
-    Profile's, else None. An app keeps the kind of Runtime its data was made
-    with; deleting its App Profile frees the choice again."""
-    has = (desc or {}).get("gapps")
-    if not isinstance(made_with, bool) or not isinstance(has, bool) or made_with == has:
+def kind_conflict(config, package, made_with, desc):
+    """(reason, message) when DESC's Runtime is of another kind than the App
+    Profile's, else None: standard or Android TV, with or without Google
+    apps. An app keeps the kind of Runtime its data was made with; deleting
+    its App Profile frees the choice again."""
+    if not made_with or not desc or made_with.get("image_id") and made_with["image_id"] == desc.get("image_id"):
         return None
     name = config.get("name") or package
-    kind = "with" if made_with else "without"
-    return (f"{name}'s data was made with a Lepton Runtime {kind} Google apps (GApps). Choose a Runtime {kind} "
-            f"Google apps, or delete its App Profile first to switch: leptron profile remove {package} canonical.")
+    delete = f"delete its App Profile first to switch: leptron profile remove {package} canonical."
+    wanted = made_with.get("form_factor")
+    if wanted and wanted != discovery.form_factor(desc):
+        kind = "an Android TV" if wanted == "tv" else "a standard"
+        return "profile-form-factor", (f"{name}'s data was made with {kind} Lepton Runtime. Choose {kind} Runtime, "
+                                       f"or {delete}")
+    before, has = made_with.get("gapps"), desc.get("gapps")
+    if isinstance(before, bool) and isinstance(has, bool) and before != has:
+        kind = "with" if before else "without"
+        return "profile-google-apps", (f"{name}'s data was made with a Lepton Runtime {kind} Google apps (GApps). "
+                                       f"Choose a Runtime {kind} Google apps, or {delete}")
+    return None
 
 
-def require_same_google_apps(config, package, made_with, desc):
-    message = google_apps_conflict(config, package, made_with, desc)
-    if message:
-        raise transactions.Refusal("profile-google-apps", message)
+def require_same_kind(config, package, made_with, desc):
+    conflict = kind_conflict(config, package, made_with, desc)
+    if conflict:
+        raise transactions.Refusal(*conflict)
 
 
 def remember_runtime(package, entry):
@@ -199,7 +212,7 @@ def set_runtime(args):
         if not args.runtime:
             raise transactions.Refusal("runtime-choice-required", "Give a Runtime or use --default to clear the preference.")
         tool, desc = session_runtime("library-profile", args.runtime)
-        require_same_google_apps(config, package, profile_google_apps(chosen[0], package, tool, desc), desc)
+        require_same_kind(config, package, profile_kind(chosen[0], package, tool, desc), desc)
         assignment = {"path": tool, "tool_id": desc["tool_id"]}
     elif args.runtime:
         raise transactions.Refusal("runtime-choice-required", "Use either a Runtime or --default.")
@@ -214,10 +227,10 @@ def set_runtime(args):
             legacy = assignment
         fmt.atomic_json(directory / "config.json", dict(config, preferred_runtime=assignment, standalone_tool=legacy))
     result = {"package": package, "name": config.get("name") or package, "preferred_runtime": assignment,
-              "version": (desc or {}).get("version")}
+              "version": (desc or {}).get("version"), "runtime_name": short_name(desc) if desc else None}
     stale = [row for row in (shortcuts_of_app(chosen, package) or []) if assignment and row["tool"] != desc["tool_id"]]
     result["stale_shortcuts"] = len(stale)
-    version = str(desc.get("version") or desc["tool_id"]).lstrip("v") if desc else None
+    version = result["runtime_name"]
     if stale and ui.interactive(args) and ui.ask("Also point its {} Steam shortcut{} at Lepton Runtime {}?".format(
             len(stale), "" if len(stale) == 1 else "s", version)):
         from argparse import Namespace
@@ -262,7 +275,7 @@ def launch(args, apply=False):
             raise transactions.Refusal("runtime-capability", "This Lepton Runtime is too old for Google sign-in "
                                        "from Leptron. Install a newer Runtime with Google apps.")
     if not apply:
-        require_same_google_apps(config, package, profile_google_apps(chosen[0], package, tool, desc), desc)
+        require_same_kind(config, package, profile_kind(chosen[0], package, tool, desc), desc)
     with transactions.locked(chosen, package) as root:
         _, current, checked = fmt.load_app(root, package, verify=True)
         if current != config or file != checked:
@@ -395,8 +408,10 @@ def sharing(args):
             if value != config.get("shared_folders", {}):
                 transactions.ensure_selected(chosen)
                 fmt.atomic_json(directory / "config.json", dict(config, shared_folders=value))
+    saved = preference(config)
+    defaults = discovery.launch_defaults(saved.get("path") if isinstance(saved, dict) else None)
     return dict({"package": package, "shared_folders": value, "media_shared": fmt.media_shared(value),
-                 "preferred_runtime": preference(config)}, **fmt.switches(config))
+                 "preferred_runtime": saved}, **fmt.switches(config, defaults))
 
 
 def library_overlap(first, second):
@@ -665,7 +680,8 @@ def removal_switches(tool, desc, found, wanted):
     that prefers it, each Steam shortcut it starts and the choice for new
     apps move to another installed Runtime (WANTED, else the newest of the
     same kind, with or without Google apps). An app whose data needs the
-    other kind keeps no preference instead and is asked next time."""
+    other kind keeps no preference instead and is asked next time. Nothing
+    moves between standard and Android TV unless WANTED says so."""
     others = [entry for entry in found["runtimes"]
               if entry["state"] == "ready" and entry["reason"] != "previous-copy" and not entry["duplicate"]
               and entry["root"] != tool and entry.get("describe")]
@@ -677,6 +693,7 @@ def removal_switches(tool, desc, found, wanted):
             raise transactions.Refusal("runtime-choice-required", "Switch to another installed, ready Runtime.")
         others = [entry] + [item for item in others if item is not entry]
     else:
+        others = [e for e in others if discovery.form_factor(e["describe"]) == discovery.form_factor(desc)]
         others = ([e for e in others if e["describe"].get("gapps") == desc.get("gapps")]
                   + [e for e in others if e["describe"].get("gapps") != desc.get("gapps")])
     general = others[0] if others else None
@@ -702,8 +719,8 @@ def removal_switches(tool, desc, found, wanted):
                 continue
             if not same(preference(config)):
                 continue
-            made_with = profile_google_apps(chosen[0], package)
-            target = next((e for e in others if not google_apps_conflict(config, package, made_with, e["describe"])),
+            made_with = profile_kind(chosen[0], package)
+            target = next((e for e in others if not kind_conflict(config, package, made_with, e["describe"])),
                           None)
             targets[package] = target
             apps.append({"package": package, "name": config.get("name") or package,
@@ -1522,7 +1539,7 @@ def steam_closed(args):
 
 def in_steam(desc):
     if not desc.get("steam_registered"):
-        version = str(desc.get("version") or desc["tool_id"]).lstrip("v")
+        version = short_name(desc)
         raise transactions.Refusal("runtime-not-in-steam", "Lepton Runtime {0} is not registered with Steam. "
                                    "Install it into Steam with 'leptron runtime install {0} --steam', or choose "
                                    "another with --runtime.".format(version))

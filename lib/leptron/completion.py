@@ -48,6 +48,9 @@ def runtimes():
     names = set()
     for entry in found:
         version = str(entry.get("version") or "")
+        if version and entry.get("form_factor") == "tv":
+            names.add(discovery.short_name(entry))
+            continue
         if "-" in version:
             names.add(version.split("-", 1)[1])
         if version:

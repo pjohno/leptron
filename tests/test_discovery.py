@@ -12,7 +12,7 @@ from unittest import mock
 from support import HomeTestCase, ROOT, inventory
 import steam_cases
 
-from leptron import steam
+from leptron import discovery, steam
 
 FIXTURES = ROOT / "tests/fixtures/interface"
 FAKE = ROOT / "tests/fake-runtime/lepton-runtime"
@@ -29,6 +29,43 @@ class Umask(HomeTestCase):
         self.addCleanup(os.umask, old)
         self.outside = self.work / "outside"
         self.outside.mkdir()
+
+
+class LaunchDefaults(HomeTestCase):
+    def test_keyboards_this_account_can_read(self):
+        devices, sysfs = self.work / "input", self.work / "class"
+        devices.mkdir()
+        event = devices / "event3"
+        event.touch()
+        keys = sysfs / "event3/device/capabilities/key"
+        keys.parent.mkdir(parents=True)
+
+        def readable():
+            return discovery.keyboard_readable(str(devices), str(sysfs))
+
+        with mock.patch("os.getgroups", return_value=[]), mock.patch("os.getegid", return_value=-1):
+            self.assertFalse(readable())
+            keys.write_text("7cdb000000000000 0 0 0 0\n")   # a controller
+            self.assertFalse(readable())
+            keys.write_text("402000000 3803078f800d001 feffffdfffefffff fffffffffffffffe\n")
+            self.assertTrue(readable())
+            with mock.patch("os.access", return_value=False):
+                self.assertFalse(readable())
+        with mock.patch("grp.getgrnam", return_value=mock.Mock(gr_gid=104)), \
+                mock.patch("os.getgroups", return_value=[104]):
+            self.assertTrue(discovery.keyboard_readable(str(self.work / "none"), str(sysfs)))
+
+    def test_only_tv_runtimes_that_have_defaults(self):
+        def defaults(readable=False, **described):
+            with mock.patch.object(discovery, "keyboard_readable", return_value=readable):
+                return tuple(discovery.launch_defaults(str(self.work), described).values())
+
+        new = ["describe-form-factor"]
+        self.assertEqual(defaults(form_factor="tv", capabilities=new), (True, True))
+        self.assertEqual(defaults(True, form_factor="tv", capabilities=new), (True, False))
+        self.assertEqual(defaults(form_factor="phone", capabilities=new), (False, False))
+        # Made from Lepton v0.5.0: its launcher turns nothing on.
+        self.assertEqual(defaults(form_factor="tv", capabilities=[]), (False, False))
 
 
 class SteamFolder(Umask):
