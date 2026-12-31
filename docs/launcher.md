@@ -82,7 +82,9 @@ The list shows the apps in the Library, their versions and their Runtimes.
 - **Uninstall**: removes the app from the Library. Its data is kept under
   **Saved data**.
 - **Saved data**: each App Profile and backup, with its size. **Delete…**
-  permanently removes only the data you reviewed.
+  permanently removes only the data you reviewed. For a backup,
+  **Restore…** puts the app's data back as it was in that backup, after a
+  confirmation; the data it replaces is kept as a new backup.
 - **Search for old data**: looks for data that older launches left outside
   the Library (an older Steam shortcut, or `leptron run` before v0.5.0), so you
   can delete it. It checks every app, so it can take a while.

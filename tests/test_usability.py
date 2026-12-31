@@ -259,6 +259,36 @@ class RuntimeFlows(HomeTestCase):
             self.assertEqual(application.backup_size(self.root, item), 2345678)
             self.assertEqual(run.call_args.args[0][:3], ["podman", "unshare", "du"])
 
+    def test_backup_size_is_the_runtimes_own_size_when_it_hard_links(self):
+        # #79: du would count the installed app the backup shares with the profile.
+        from leptron import application
+        folder = self.root / ".lepton/backups/com.example.game/save"
+        folder.mkdir(parents=True)
+        item = {"id": "com.example.game/save", "path": str(folder), "own_bytes": 31 << 20}
+        with mock.patch("leptron.application.subprocess.run") as run:
+            self.assertEqual(application.backup_size(self.root, item), 31 << 20)
+            run.assert_not_called()
+        for bad in (None, -1, "31", True):
+            with mock.patch("leptron.application.allocated_size", return_value=7) as measured:
+                self.assertEqual(application.backup_size(self.root, dict(item, own_bytes=bad)), 7)
+                measured.assert_called_once()
+
+    def test_migrate_can_share_downloads_with_a_runtime_that_supports_it(self):
+        from leptron import application
+        wanted = []
+        with mock.patch("leptron.application.session_runtime",
+                        lambda capability, wanted_runtime=None: wanted.append(capability) or
+                        ("/fake", {"capabilities": [capability]})), \
+             mock.patch("leptron.runtime.call", return_value={"status": "ok", "result": {"plan": {}}}) as call:
+            code, out, err = self.main("profile", "migrate", "com.example.game", "--link-downloads", "--json")
+            self.assertEqual(code, 0, err)
+            self.assertEqual(wanted, ["migrate-link-downloads"])
+            self.assertIn("--link-downloads", call.call_args.args[1])
+            wanted.clear()
+            code, out, err = self.main("profile", "migrate", "com.example.game", "--json")
+            self.assertEqual(wanted, ["migrate"])
+            self.assertNotIn("--link-downloads", call.call_args.args[1])
+
     def test_backup_table_keeps_deletable_ids_and_json_details(self):
         ids = ["com.example.game/20261219T140000+0000-" + suffix for suffix in ("abc12345", "abc12346")]
         backups = [dict(id=key, path=str(self.root / ".lepton/backups" / key), time="2026-12-19T14:00:00+00:00", reason=reason, runtime={"base_id": "hidden"})
@@ -274,6 +304,7 @@ class RuntimeFlows(HomeTestCase):
                 ids[0] + "\tManual\t2.0 MB\t2026-12-19 14:00", ids[1] + "\tMigration\t?\t2026-12-19 14:00"])
             self.assertNotIn("hidden", out)
             self.assertIn("leptron profile delete-backup BACKUP_ID", out)
+            self.assertIn("leptron profile restore BACKUP_ID", out)
             with mock.patch("leptron.cli.sys.stdout") as terminal:
                 from leptron import cli
                 terminal.isatty.return_value = True
