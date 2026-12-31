@@ -3,7 +3,10 @@
 Leptron uses semantic versioning. Builds before the first release are
 `0.1.0-dev.N`.
 
-## Unreleased
+## 0.1.2 (unreleased)
+
+For Lepton Runtime 0.5.2, which makes migration backups much smaller and deletes them automatically.
+Works with older Runtimes too.
 
 - **Restore…** in Leptron Launcher restores a selected backup, after a
   confirmation. Before, deleting it was the only choice. The data a restore
