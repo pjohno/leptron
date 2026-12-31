@@ -842,6 +842,62 @@ print(json.dumps(dict(status="ok", package="org.example.game", video_hwaccel=Fal
         with self.assertRaises(ValueError):
             page.profiles.completed(dict(deleted="some-other-id"))
 
+    def test_a_backup_can_be_restored_after_confirmation(self):
+        from unittest.mock import patch
+        page = self.catalogue()
+        package = page.selected
+        key = package + "/20261231T100000+0000-abcd"
+        path = "/library/.lepton/backups/" + key
+        backup = dict(package=package, id=key, path=path, time="2026-12-31T10:00:00+00:00", reason="before migration",
+                      size=31 << 20, damaged=False, linked=["baked/data_overlay/app"])
+        library = dict(path="/library", id="lib", state="ready")
+        page.profile_inventory(dict(library=library, profiles=[], backups=[backup]), "")
+        page.host.settled()
+        profiles = page.profiles
+        self.assertTrue(profiles.restore.isVisible() or not page.isVisible())
+        self.assertTrue(profiles.restore.isEnabled())
+        plan = dict(action="restore-backup", library="/library", marker="lib", backup=key, record="r" * 64,
+                    identity=[[1, 2], [1, 3]], runtime=None)
+        reply = dict(status="ok", state="planned", plan=plan, digest="a" * 64)
+        with patch.object(page.job, "start") as start:
+            profiles.preview("restore")
+            start.assert_called_with(app_args=["profile", "restore", key])
+            prompts = []
+
+            def accept():
+                box = self.app.activeModalWidget()
+                prompts.append((box.text(), box.informativeText()))
+                next(b for b in box.buttons() if b.text() == "Restore").click()
+
+            QTimer.singleShot(0, accept)
+            page.received(reply, "")
+            self.assertIn(f"Restore this backup of {package}?", prompts[0][0])
+            self.assertIn("2026-12-31 10:00 UTC", prompts[0][1])
+            self.assertIn("kept as a new backup", prompts[0][1])
+            self.assertNotIn("downloaded data", prompts[0][1])
+            start.assert_called_with(app_args=["profile", "restore", key, "--yes", "--expect", "a" * 64],
+                                     digest="a" * 64)
+            page.received(dict(status="ok", replaced="/library/.lepton/backups/" + package + "/new"), "")
+            self.assertIn("Backup restored", page.message.text())
+            wait_until(page.host.refresh.isEnabled)
+        # The confirmation is bound to the backup, the Library and its marker.
+        page.target = ("/library", "lib")
+        profiles.action, profiles.pending = "restore", ("backup", backup)
+        for change in (dict(backup=package + "/other"), dict(marker="other"), dict(library="/elsewhere"),
+                       dict(action="delete-backup")):
+            with self.assertRaises(ValueError):
+                profiles.review(dict(reply, plan=dict(plan, **change)))
+        shared = dict(backup, linked=["baked/data_overlay/app", "external/Android/data/" + package])
+        profiles.pending = ("backup", shared)
+        self.assertIn("shares the game's downloaded data", profiles.review(reply)[3])
+        with self.assertRaises(ValueError):
+            profiles.completed(dict(status="ok"))
+        # A damaged backup can be deleted but not restored.
+        page.profile_inventory(dict(library=library, profiles=[], backups=[dict(backup, damaged=True)]), "")
+        page.host.settled()
+        self.assertFalse(profiles.restore.isEnabled())
+        self.assertTrue(profiles.delete.isEnabled())
+
     def test_external_session_toggles_stop_and_blocks_conflicts(self):
         from unittest.mock import patch
         page = self.catalogue()

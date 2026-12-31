@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 The Leptron contributors
-"""Selected application data and checked profile or backup deletion."""
+"""Selected application data: checked profile or backup deletion, and
+restoring a backup."""
 import os
 
 from PySide6.QtCore import Qt
@@ -32,10 +33,16 @@ class Profiles(QWidget):
         self.choices = QComboBox()
         self.choices.setAccessibleName("Profiles and backups")
         self.choices.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.restore = QPushButton("Restore…")
+        self.restore.setToolTip("Put the game's data back as it was in this backup. Its current data is kept "
+                                "as a new backup.")
+        self.restore.clicked.connect(lambda: self.preview("restore"))
         self.delete = QPushButton("Delete…")
-        self.delete.clicked.connect(self.preview)
+        self.delete.clicked.connect(lambda: self.preview("delete"))
         self.choices.currentIndexChanged.connect(self.controls)
+        self.action = "delete"
         bar.addWidget(self.choices, 1)
+        bar.addWidget(self.restore)
         bar.addWidget(self.delete)
         layout.addLayout(bar)
         self.search = QPushButton("Search for old data")
@@ -96,6 +103,7 @@ class Profiles(QWidget):
         self.search.setVisible(bool(row))
         self.choices.setVisible(bool(self.entries))
         self.delete.setVisible(bool(self.entries))
+        self.restore.setVisible(any(kind == "backup" for kind, _ in self.entries))
         self.controls()
 
     def add(self, item, kind):
@@ -117,6 +125,7 @@ class Profiles(QWidget):
         index = self.choices.currentIndex()
         if index < 0:
             self.delete.setEnabled(False)
+            self.restore.setEnabled(False)
             return
         kind, item = self.entries[index]
         path = item.get("path") or item.get("profile") or ""
@@ -124,12 +133,18 @@ class Profiles(QWidget):
         enabled = (kind == "backup" and isinstance(item.get("id"), str) and bool(item["id"]) or
                    kind in ("canonical", "retained", "other") and item.get("state") == "present")
         self.delete.setEnabled(bool(self.page.ready and enabled))
+        restorable = kind == "backup" and isinstance(item.get("id"), str) and bool(item["id"]) and not item.get("damaged")
+        self.restore.setEnabled(bool(self.page.ready and restorable))
 
-    def preview(self):
-        if not self.delete.isEnabled():
+    def preview(self, action="delete"):
+        if not (self.restore if action == "restore" else self.delete).isEnabled():
             return
+        self.action = action
         self.pending = self.entries[self.choices.currentIndex()]
         kind, item = self.pending
+        if action == "restore":
+            self.page.preview(["profile", "restore", item["id"]])
+            return
         if kind == "backup":
             args = ["delete-backup", item["id"]]
         elif kind == "other":
@@ -148,6 +163,8 @@ class Profiles(QWidget):
         path = item.get("path") or item.get("profile")
         if data["state"] != "planned" or not isinstance(path, str) or not os.path.isabs(path):
             raise ValueError
+        if self.action == "restore":
+            return self.review_restore(data, item, package, root, marker, path)
         if kind == "backup":
             if (plan["action"] != "delete-backup" or plan["marker"] != marker or plan["target"] != path
                     or not item["id"].startswith(package + "/")):
@@ -185,8 +202,27 @@ class Profiles(QWidget):
                 f"{path}\n\nThis permanently erases the selected data. It cannot be undone. "
                 "No application will be uninstalled.", "Delete permanently")
 
+    def review_restore(self, data, item, package, root, marker, path):
+        plan = data["plan"]
+        if (plan["action"] != "restore-backup" or plan["backup"] != item["id"] or plan["marker"] != marker
+                or plan["library"] != root or not item["id"].startswith(package + "/")):
+            raise ValueError
+        made = str(item.get("time") or "")[:16].replace("T", " ")
+        note = (f"{path}\n\nThe game's data goes back to how it was when this backup was made"
+                + (f" ({made} UTC)" if made else "") + ". Its current data is not lost: it is kept as a new "
+                "backup, which can be restored in the same way.\n\nThe backup runs on the Lepton Runtime it was "
+                "made with. If that Runtime is older, the game may offer to update its data again when it starts.")
+        if any(linked.startswith("external/") for linked in item.get("linked") or []):
+            note += ("\n\nThis backup shares the game's downloaded data with the current data instead of a copy. "
+                     "Files the game changed since are as they are now, not as they were.")
+        return (data["digest"], "Restore backup", f"Restore this backup of {package}?", note, "Restore")
+
     def completed(self, data):
         kind, item = self.pending
+        if self.action == "restore":
+            if data["status"] != "ok" or not isinstance(data.get("replaced"), str):
+                raise ValueError
+            return "Backup restored. The data it replaced is kept as a backup."
         if kind == "backup":
             if data["deleted"] != item["id"]:
                 raise ValueError
