@@ -551,7 +551,19 @@ DIGEST`, using the `digest` or `plan` the preview returned. Longer Runtime opera
 Base or an idle profile. No operation stops a running app on your behalf.
 
 - `profile backup APP`, `profile backups [APP]`, `profile restore BACKUP`
-  and `profile delete-backup BACKUP` manage Runtime backups.
+  and `profile delete-backup BACKUP` manage Runtime backups. Leptron
+  Launcher offers **Restore…** and **Delete…** for a selected backup. A
+  restore keeps the data it replaces as a new backup.
+- With a Runtime that hard-links backups (`backup-hard-links`, Lepton
+  0.5.2), a backup shares the installed app with the profile instead of
+  copying it, and its size is what deleting it frees (`own_bytes`).
+  Migration backups are deleted automatically after 5 normal sessions and
+  14 days; other backups are kept until you delete them.
+- `profile migrate APP --runtime R --link-downloads` also shares the game's
+  downloaded data (`Android/data/PACKAGE`) with the backup, which saves that
+  space, but saves kept there are then not protected: if the game changes
+  those files, the backup changes too. It needs a Runtime with
+  `migrate-link-downloads`.
 - `uninstall APP` keeps verified canonical User Data. Use `--delete-data`
   to include that profile in the confirmed removal. A subsequent install
   can restore it explicitly with `profile restore PACKAGE --app APP`.

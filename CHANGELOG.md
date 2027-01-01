@@ -3,6 +3,22 @@
 Leptron uses semantic versioning. Builds before the first release are
 `0.1.0-dev.N`.
 
+## 0.1.2 (unreleased)
+
+For Lepton Runtime 0.5.2, which makes migration backups much smaller and deletes them automatically.
+Works with older Runtimes too.
+
+- **Restore…** in Leptron Launcher restores a selected backup, after a
+  confirmation. Before, deleting it was the only choice. The data a restore
+  replaces is kept as a new backup.
+- Backup sizes show what deleting the backup frees. Lepton 0.5.2 shares the
+  installed app between a backup and the profile, and `du` would count it
+  as if it were copied.
+- `profile migrate --link-downloads` shares a game's downloaded data with
+  the migration backup instead of copying it, at your risk (needs Lepton
+  0.5.2).
+- `profile backups` says how to restore a backup.
+
 ## 0.1.1
 
 Adds Android TV Runtimes. Installing them needs Lepton's Android TV releases, the first of which is

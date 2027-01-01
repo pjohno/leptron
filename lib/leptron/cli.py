@@ -1315,7 +1315,8 @@ def backup_list_text(result):
         if sum(max(map(len, column)) for column in zip(*rows)) + 9 > width:
             rows = [row[:3] for row in rows]
     lines = ui.columns(rows, whole=(0, 2))
-    lines += ["", "Delete a backup with 'leptron profile delete-backup BACKUP_ID'."]
+    lines += ["", "Restore a backup with 'leptron profile restore BACKUP_ID'. "
+                  "Delete one with 'leptron profile delete-backup BACKUP_ID'."]
     return "\n".join(lines)
 
 
@@ -1755,6 +1756,9 @@ def build_parser():
             sub.add_argument("--replace", action="store_true")
         if action == "migrate":
             sub.add_argument("--accept-unverified", action="store_true")
+            sub.add_argument("--link-downloads", action="store_true",
+                             help="share the game's downloaded data (Android/data/PACKAGE) with the backup instead "
+                                  "of copying it. Saves space, but saves kept there are not protected")
         if action in ("reconstruct", "copy", "restore", "delete-backup", "migrate", "repair", "backup", "reset",
                       "remove", "adopt"):
             sub.add_argument("--yes", action="store_true")

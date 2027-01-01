@@ -419,7 +419,9 @@ def library_overlap(first, second):
 
 
 def backup_size(root, item):
-    """Allocated bytes for one Library backup, or None if the count is incomplete."""
+    """Bytes one Library backup uses: what deleting it frees. A Runtime that
+    hard-links backups (#79) reports it (own_bytes); otherwise the allocated
+    bytes. None if the count is incomplete."""
     path = Path(item.get("path") or "")
     base = root / ".lepton/backups"
     try:
@@ -428,7 +430,9 @@ def backup_size(root, item):
             return None
     except (OSError, RuntimeError, ValueError):
         return None
-
+    own = item.get("own_bytes")
+    if type(own) is int and own >= 0:
+        return own
     return allocated_size(path)
 
 
@@ -477,7 +481,9 @@ def profile_details(args, result):
         records = require_ok(runtime.call(tool, ["migrate", "backups", "--library", root], 90))["backups"]
         result["backups"] = [dict(id=item["id"], package=item["package"], path=item["path"],
                                   time=item.get("time"), reason=item.get("reason"), size=backup_size(root, item),
-                                  damaged=item.get("damaged") is True)
+                                  damaged=item.get("damaged") is True,
+                                  linked=[path for path in item.get("linked") or [] if isinstance(path, str)]
+                                  if isinstance(item.get("linked"), list) else [])
                              for item in records if fmt.PACKAGE.fullmatch(item["package"])]
     except (transactions.Refusal, RuntimeFailure):
         result["backups"] = None
@@ -556,7 +562,8 @@ def profiles(args):
             profile = chosen[0] / fmt.PROFILES / package
         capability = {"info": "profile-status", "google-id": "google-device-id", "inspect": "profile-inspect",
                       "reconstruct": "profile-reconstruct", "copy": "profile-copy-checked", "backup": "profile-backup",
-                      "migrate": "migrate", "repair": "recover-base", "reset": "reset"}[action]
+                      "migrate": "migrate-link-downloads" if getattr(args, "link_downloads", False) else "migrate",
+                      "repair": "recover-base", "reset": "reset"}[action]
         tool, _ = session_runtime(capability, wanted)
         if action == "google-id":
             command = ["google-device-id", "--profile", profile]
@@ -584,6 +591,8 @@ def profiles(args):
             command = ["migrate", "apply" if args.yes and args.expect else "plan", "--package", package, *common]
             if args.accept_unverified:
                 command.append("--accept-unverified")
+            if args.link_downloads:
+                command.append("--link-downloads")
         else:
             command = ["reset" if action == "reset" else "recover-base", "--profile", profile, *common]
     if getattr(args, "yes", False) and not (action == "migrate" and not args.expect):
