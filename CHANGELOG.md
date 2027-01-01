@@ -3,7 +3,7 @@
 Leptron uses semantic versioning. Builds before the first release are
 `0.1.0-dev.N`.
 
-## 0.1.2 (unreleased)
+## 0.1.2
 
 For Lepton Runtime 0.5.2, which makes migration backups much smaller and deletes them automatically.
 Works with older Runtimes too.
